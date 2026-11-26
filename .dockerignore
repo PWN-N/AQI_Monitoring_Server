@@ -1,0 +1,12 @@
+node_modules
+dashboard/node_modules
+dashboard/dist
+
+.env
+.env.*
+.git
+.gitignore
+
+data
+*.log
+npm-debug.log

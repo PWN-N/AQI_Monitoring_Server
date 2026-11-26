@@ -1,0 +1,688 @@
+import { useEffect, useMemo, useState } from "react";
+import "./App.css";
+
+function Icon({ name, size = 18 }) {
+const paths = {
+grid: <><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></>,
+search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
+bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
+download: <><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" /></>,
+refresh: <><path d="M20 7v5h-5" /><path d="M4 17v-5h5" /><path d="M5.5 9a7 7 0 0 1 12-2L20 12" /><path d="M18.5 15a7 7 0 0 1-12 2L4 12" /></>,
+calendar: <><rect x="3" y="5" width="18" height="16" rx="1" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
+file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h8" /></>,
+chevron: <path d="m9 18 6-6-6-6" />,
+activity: <><path d="M3 12h4l3-9 4 18 3-9h4" /></>,
+upload: <><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 20h16" /></>
+};
+
+return ( <svg
+   width={size}
+   height={size}
+   viewBox="0 0 24 24"
+   fill="none"
+   stroke="currentColor"
+   strokeWidth="1.7"
+   strokeLinecap="round"
+   strokeLinejoin="round"
+   aria-hidden="true"
+ >
+{paths[name]} </svg>
+);
+}
+
+function App() {
+const [dates, setDates] = useState([]);
+const [selectedDate, setSelectedDate] = useState("");
+const [readings, setReadings] = useState([]);
+const [search, setSearch] = useState("");
+
+const [loading, setLoading] = useState(false);
+const [submissionLoading, setSubmissionLoading] = useState(false);
+const [statusLoading, setStatusLoading] = useState(false);
+
+const [error, setError] = useState("");
+const [submissionMessage, setSubmissionMessage] = useState("");
+const [submissionError, setSubmissionError] = useState("");
+
+const [submissionStats, setSubmissionStats] = useState({
+submitted: 0,
+failed: 0,
+processing: 0,
+unknown: 0
+});
+
+const [submissionRecords, setSubmissionRecords] = useState([]);
+
+const [notificationOpen, setNotificationOpen] = useState(false);
+const [profileOpen, setProfileOpen] = useState(false);
+
+async function fetchDates() {
+try {
+const response = await fetch("/api/reports/dates");
+
+  if (!response.ok) {
+    throw new Error("Could not retrieve report dates.");
+  }
+
+  const data = await response.json();
+  const availableDates = data.dates || [];
+
+  setDates(availableDates);
+
+  setSelectedDate((current) => {
+    if (current && availableDates.includes(current)) {
+      return current;
+    }
+
+    return availableDates.at(-1) || "";
+  });
+
+  setError("");
+} catch (err) {
+  setError(err.message);
+}
+
+}
+
+async function fetchReadings(date) {
+if (!date) {
+setReadings([]);
+return;
+}
+
+try {
+  setLoading(true);
+  setError("");
+
+  const response = await fetch(
+    `/api/readings/daily?date=${encodeURIComponent(date)}`
+  );
+
+  if (!response.ok) {
+    throw new Error("Could not retrieve sensor readings.");
+  }
+
+  const data = await response.json();
+  setReadings(data.readings || []);
+} catch (err) {
+  setReadings([]);
+  setError(err.message);
+} finally {
+  setLoading(false);
+}
+
+}
+
+async function fetchSubmissionStatus(date) {
+if (!date) {
+setSubmissionRecords([]);
+setSubmissionStats({
+submitted: 0,
+failed: 0,
+processing: 0,
+unknown: 0
+});
+return;
+}
+
+try {
+  setStatusLoading(true);
+
+  const [statsResponse, statusResponse] = await Promise.all([
+    fetch(`/api/cidco/stats?date=${encodeURIComponent(date)}`),
+    fetch(`/api/cidco/status?date=${encodeURIComponent(date)}`)
+  ]);
+
+  if (!statsResponse.ok || !statusResponse.ok) {
+    throw new Error("Could not retrieve CIDCO submission status.");
+  }
+
+  const statsData = await statsResponse.json();
+  const statusData = await statusResponse.json();
+
+  setSubmissionStats(statsData.stats || {});
+  setSubmissionRecords(statusData.records || []);
+} catch (err) {
+  setSubmissionError(err.message);
+} finally {
+  setStatusLoading(false);
+}
+
+}
+
+async function refreshDashboard() {
+await fetchDates();
+
+if (selectedDate) {
+  await Promise.all([
+    fetchReadings(selectedDate),
+    fetchSubmissionStatus(selectedDate)
+  ]);
+}
+
+}
+
+async function handleManualSubmission() {
+if (!selectedDate || submissionLoading) return;
+
+const confirmed = window.confirm(
+  `Submit all eligible readings for ${formatDate(selectedDate)} to CIDCO?`
+);
+
+if (!confirmed) return;
+
+try {
+  setSubmissionLoading(true);
+  setSubmissionMessage("");
+  setSubmissionError("");
+
+  const response = await fetch("/api/cidco/submit", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      date: selectedDate
+    })
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || "CIDCO submission failed.");
+  }
+
+  setSubmissionMessage(
+    `Submission completed. ${data.results?.submitted || 0} readings submitted.`
+  );
+
+  await fetchSubmissionStatus(selectedDate);
+
+} catch (err) {
+  setSubmissionError(err.message);
+} finally {
+  setSubmissionLoading(false);
+}
+
+}
+
+useEffect(() => {
+fetchDates();
+}, []);
+
+useEffect(() => {
+fetchReadings(selectedDate);
+fetchSubmissionStatus(selectedDate);
+}, [selectedDate]);
+
+const filteredReadings = useMemo(() => {
+const query = search.trim().toLowerCase();
+
+if (!query) return readings;
+
+return readings.filter((reading) =>
+  [
+    reading.device_id,
+    reading.site_id,
+    reading.timestamp,
+    reading.aqi,
+    reading.pm25,
+    reading.pm10,
+    reading.temperature,
+    reading.humidity
+  ]
+    .join(" ")
+    .toLowerCase()
+    .includes(query)
+);
+
+}, [readings, search]);
+
+const submittedCount = submissionStats.submitted || 0;
+const failedCount = submissionStats.failed || 0;
+const processingCount = submissionStats.processing || 0;
+const unknownCount = submissionStats.unknown || 0;
+
+const pendingCount = Math.max(
+readings.length -
+submittedCount -
+failedCount -
+processingCount -
+unknownCount,
+0
+);
+
+function downloadCSV() {
+if (!selectedDate) return;
+
+window.location.href =
+  `/api/readings/export?date=${encodeURIComponent(selectedDate)}`;
+
+}
+
+function formatDate(date) {
+if (!date) return "—";
+
+return new Date(`${date}T00:00:00`).toLocaleDateString(
+  "en-IN",
+  {
+    day: "2-digit",
+    month: "short",
+    year: "numeric"
+  }
+);
+
+}
+
+function formatTime(timestamp) {
+return new Date(timestamp).toLocaleTimeString("en-IN", {
+hour: "2-digit",
+minute: "2-digit",
+second: "2-digit"
+});
+}
+
+function getStatus(reading) {
+return submissionRecords.find(
+(record) =>
+record.timestamp === reading.timestamp &&
+record.deviceId === reading.device_id
+)?.status || "pending";
+}
+
+function getStatusClass(status) {
+return `status-badge status-${status}`;
+}
+
+return ( <div className="app-layout"> <aside className="sidebar"> <div className="brand"> <div className="brand-mark">A</div> <div className="brand-name"> <strong>Air Quality</strong> <span>Monitoring Portal</span> </div> </div>
+
+    <div className="sidebar-label">WORKSPACE</div>
+
+    <nav className="sidebar-nav">
+      <a href="#reports" className="nav-link active">
+        <Icon name="grid" />
+        <span>Daily reports</span>
+      </a>
+
+      <a href="#cidco" className="nav-link">
+        <Icon name="upload" />
+        <span>CIDCO submissions</span>
+      </a>
+    </nav>
+
+    <div className="sidebar-bottom">
+      <div className="connection-indicator">
+        <span className="connection-dot" />
+        <div>
+          <strong>Monitoring site</strong>
+          <span>SITE001</span>
+        </div>
+      </div>
+
+      <div className="sidebar-version">
+        AIR QUALITY SYSTEM
+        <br />
+        REPORT MANAGEMENT
+      </div>
+    </div>
+  </aside>
+
+  <main className="main-area">
+    <header className="topbar">
+      <div className="topbar-left">
+        <span className="topbar-context">Workspace</span>
+        <Icon name="chevron" size={14} />
+        <span className="topbar-current">Daily reports</span>
+      </div>
+
+      <div className="topbar-actions">
+        <div className="topbar-menu">
+          <button
+            className="icon-button"
+            aria-label="Notifications"
+            onClick={() => {
+              setNotificationOpen(!notificationOpen);
+              setProfileOpen(false);
+            }}
+          >
+            <Icon name="bell" />
+          </button>
+
+          {notificationOpen && (
+            <div className="popover">
+              <strong>Notifications</strong>
+              <p>No new notifications.</p>
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-menu">
+          <button
+            className="profile-button"
+            onClick={() => {
+              setProfileOpen(!profileOpen);
+              setNotificationOpen(false);
+            }}
+          >
+            <span className="avatar">A</span>
+            <span className="profile-name">Administrator</span>
+          </button>
+
+          {profileOpen && (
+            <div className="popover profile-popover">
+              <strong>Administrator</strong>
+              <p>Monitoring portal account</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+
+    <div className="page-content" id="reports">
+      <section className="page-heading">
+        <div>
+          <p className="page-eyebrow">REPORT MANAGEMENT</p>
+          <h1>Daily reports</h1>
+          <p className="page-description">
+            View recorded sensor measurements and manage CIDCO submissions.
+          </p>
+        </div>
+
+        <button
+          className="button button-secondary"
+          onClick={refreshDashboard}
+        >
+          <Icon name="refresh" size={15} />
+          Refresh
+        </button>
+      </section>
+
+      <section className="summary-grid">
+        <article className="summary-card">
+          <div className="summary-label">
+            <span>Available reports</span>
+            <Icon name="file" size={17} />
+          </div>
+          <strong className="summary-value">{dates.length}</strong>
+          <span className="summary-caption">Daily CSV files</span>
+        </article>
+
+        <article className="summary-card">
+          <div className="summary-label">
+            <span>Selected date</span>
+            <Icon name="calendar" size={17} />
+          </div>
+          <strong className="summary-value date-summary">
+            {formatDate(selectedDate)}
+          </strong>
+          <span className="summary-caption">Currently selected report</span>
+        </article>
+
+        <article className="summary-card">
+          <div className="summary-label">
+            <span>Total readings</span>
+            <Icon name="activity" size={17} />
+          </div>
+          <strong className="summary-value">
+            {readings.length.toLocaleString("en-IN")}
+          </strong>
+          <span className="summary-caption">Measurements for selected date</span>
+        </article>
+      </section>
+
+      <section className="report-panel cidco-panel" id="cidco">
+        <div className="panel-heading">
+          <div>
+            <p className="page-eyebrow">GOVERNMENT INTEGRATION</p>
+            <h2>CIDCO submission management</h2>
+            <p>Track daily report submission progress.</p>
+          </div>
+
+          <button
+            className="button button-secondary"
+            onClick={() => fetchSubmissionStatus(selectedDate)}
+            disabled={!selectedDate || statusLoading}
+          >
+            <Icon name="refresh" size={15} />
+            {statusLoading ? "Refreshing..." : "Refresh status"}
+          </button>
+        </div>
+
+        <div className="cidco-summary-grid">
+          <article className="cidco-stat">
+            <span>Submitted</span>
+            <strong>{submittedCount}</strong>
+          </article>
+
+          <article className="cidco-stat">
+            <span>Pending</span>
+            <strong>{pendingCount}</strong>
+          </article>
+
+          <article className="cidco-stat">
+            <span>Failed</span>
+            <strong>{failedCount}</strong>
+          </article>
+
+          <article className="cidco-stat">
+            <span>Unknown</span>
+            <strong>{unknownCount}</strong>
+          </article>
+        </div>
+
+        <div className="cidco-action-row">
+          <div>
+            <strong>Selected report: {formatDate(selectedDate)}</strong>
+            <p>
+              Only readings not previously submitted will be considered.
+            </p>
+          </div>
+
+          <button
+            className="button button-primary"
+            onClick={handleManualSubmission}
+            disabled={!selectedDate || submissionLoading || readings.length === 0}
+          >
+            <Icon name="upload" size={15} />
+            {submissionLoading ? "Submitting..." : "Submit to CIDCO"}
+          </button>
+        </div>
+
+        {submissionMessage && (
+          <div className="success-banner" role="status">
+            {submissionMessage}
+          </div>
+        )}
+
+        {submissionError && (
+          <div className="error-banner" role="alert">
+            {submissionError}
+          </div>
+        )}
+
+        <div className="submission-table-heading">
+          <div>
+            <h3>Submission records</h3>
+            <p>Individual reading submission status.</p>
+          </div>
+          <span>{submissionRecords.length} records tracked</span>
+        </div>
+
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>DEVICE ID</th>
+                <th>TIMESTAMP</th>
+                <th>ATTEMPTS</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {statusLoading ? (
+                <tr>
+                  <td colSpan="4" className="table-message">
+                    Loading submission records...
+                  </td>
+                </tr>
+              ) : submissionRecords.length === 0 ? (
+                <tr>
+                  <td colSpan="4" className="table-message">
+                    No submission records available for this date.
+                  </td>
+                </tr>
+              ) : (
+                submissionRecords.map((record) => (
+                  <tr key={record.readingId}>
+                    <td>{record.deviceId || "—"}</td>
+                    <td className="timestamp-cell">
+                      {record.timestamp
+                        ? formatTime(record.timestamp)
+                        : "—"}
+                    </td>
+                    <td>{record.attempts || 0}</td>
+                    <td>
+                      <span className={getStatusClass(record.status)}>
+                        {record.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="report-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Sensor readings</h2>
+            <p>Recorded measurements for the selected date.</p>
+          </div>
+
+          <button
+            className="button button-primary"
+            onClick={downloadCSV}
+            disabled={!selectedDate}
+          >
+            <Icon name="download" size={15} />
+            Export CSV
+          </button>
+        </div>
+
+        <div className="table-toolbar">
+          <div className="date-control">
+            <label htmlFor="report-date">REPORT DATE</label>
+            <select
+              id="report-date"
+              value={selectedDate}
+              onChange={(event) => setSelectedDate(event.target.value)}
+            >
+              <option value="">Select a date</option>
+
+              {dates.map((date) => (
+                <option key={date} value={date}>
+                  {formatDate(date)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="search-control">
+            <Icon name="search" size={16} />
+            <input
+              type="search"
+              placeholder="Search readings..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search sensor readings"
+            />
+          </div>
+        </div>
+
+        {error && (
+          <div className="error-banner" role="alert">
+            {error}
+          </div>
+        )}
+
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>TIME</th>
+                <th>DEVICE ID</th>
+                <th>AQI</th>
+                <th>PM2.5</th>
+                <th>PM10</th>
+                <th>TEMPERATURE</th>
+                <th>HUMIDITY</th>
+                <th>CIDCO STATUS</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan="8" className="table-message">
+                    Loading readings...
+                  </td>
+                </tr>
+              ) : filteredReadings.length === 0 ? (
+                <tr>
+                  <td colSpan="8" className="table-message">
+                    {readings.length === 0
+                      ? "No readings available for this date."
+                      : "No matching readings found."}
+                  </td>
+                </tr>
+              ) : (
+                filteredReadings.map((reading, index) => {
+                  const status = getStatus(reading);
+
+                  return (
+                    <tr key={`${reading.timestamp}-${index}`}>
+                      <td className="timestamp-cell">
+                        {formatTime(reading.timestamp)}
+                      </td>
+                      <td>{reading.device_id}</td>
+                      <td className="numeric-cell">{reading.aqi}</td>
+                      <td className="numeric-cell">{reading.pm25}</td>
+                      <td className="numeric-cell">{reading.pm10}</td>
+                      <td>{reading.temperature} °C</td>
+                      <td>{reading.humidity} %</td>
+                      <td>
+                        <span className={getStatusClass(status)}>
+                          {status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="table-footer">
+          <span>
+            {filteredReadings.length} of {readings.length} readings
+          </span>
+          <span>All times displayed in local time</span>
+        </div>
+      </section>
+
+      <footer className="page-footer">
+        <span>© {new Date().getFullYear()} Bitflow. All rights reserved.</span>
+        <span>Air Quality Monitoring System</span>
+      </footer>
+    </div>
+  </main>
+</div>
+
+);
+}
+
+export default App;
