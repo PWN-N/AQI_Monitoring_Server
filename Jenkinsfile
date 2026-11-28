@@ -27,22 +27,26 @@ pipeline {
         // =================================
 
         stage('Test') {
-            steps {
-                echo 'Installing and testing backend'
+    steps {
+        echo 'Testing Backend'
 
-                dir('.') {
-                    sh 'npm ci'
-                    sh 'npm test'
-                }
+        sh 
+            docker run --rm \
+            --volumes-from "$(hostname)" \
+            -w "$WORKSPACE" \
+            node:22-alpine \
+            sh -c "npm ci && npm test"
 
-                echo 'Installing and testing frontend'
+        echo 'Testing Frontend'
 
-                dir('dashboard') {
-                    sh 'npm ci'
-                    sh 'npm test'
-                }
-            }
-        }
+        sh 
+            docker run --rm \
+            --volumes-from "$(hostname)" \
+            -w "$WORKSPACE/dashboard" \
+            node:22-alpine \
+            sh -c "npm ci && npm test"
+    }
+}
 
         // =================================
         // 3. BUILD
