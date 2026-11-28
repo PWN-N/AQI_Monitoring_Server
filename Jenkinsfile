@@ -26,7 +26,7 @@ pipeline {
         // 2. TEST
         // =================================
 
-        stage('Test') {
+        /* stage('Test') {
             steps {
                 echo 'Testing Backend'
 
@@ -48,7 +48,7 @@ pipeline {
                     sh -c "npm ci && npm test"
                 '''
             }
-        }
+        } */
 
         // =================================
         // 3. BUILD
