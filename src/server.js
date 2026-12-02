@@ -8,14 +8,22 @@ const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 
-// Authentication
+// ======================================
+// AUTHENTICATION & AUTHORIZATION
+// ======================================
+
 const authRoutes = require("./auth/authRoutes");
+const userRoutes = require("./auth/userRoutes");
 
 const {
-    authenticateUser
+    authenticateUser,
+    authorizeRoles
 } = require("./auth/authMiddleware");
 
-// Existing project modules
+// ======================================
+// EXISTING PROJECT MODULES
+// ======================================
+
 const { startMqttClient } = require("./mqttClient");
 
 const {
@@ -47,7 +55,6 @@ const {
 
 const { validateSensorData } = require("./validation");
 
-
 // ======================================
 // EXPRESS CONFIGURATION
 // ======================================
@@ -63,7 +70,6 @@ app.use(express.json({
 }));
 
 app.use(cookieParser());
-
 
 // ======================================
 // DATABASE INITIALIZATION
@@ -83,12 +89,12 @@ const LOGS_DIR = path.join(DATA_DIR, "logs");
 fs.mkdirSync(READINGS_DIR, { recursive: true });
 fs.mkdirSync(LOGS_DIR, { recursive: true });
 
-
 // ======================================
 // AUTHENTICATION CONFIGURATION
 // ======================================
 
-// Protect against cross-origin state-changing requests.
+// Validate origin for state-changing API requests.
+
 function validateRequestOrigin(req, res, next) {
 
     const origin = req.get("origin");
@@ -118,21 +124,28 @@ function validateRequestOrigin(req, res, next) {
     next();
 }
 
+// ======================================
+// LOGIN RATE LIMITER
+// ======================================
 
-// Rate limit login attempts.
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+
     message: {
         success: false,
         message: "Too many login attempts. Try again later."
     }
 });
 
+// ======================================
+// API REQUEST PROTECTION
+// ======================================
 
-// Validate origin on state-changing API requests.
+// Validate origin for POST, PUT, PATCH and DELETE requests.
+
 app.use("/api", (req, res, next) => {
 
     const safeMethods = ["GET", "HEAD", "OPTIONS"];
@@ -144,26 +157,42 @@ app.use("/api", (req, res, next) => {
     return validateRequestOrigin(req, res, next);
 });
 
+// ======================================
+// AUTHENTICATION ROUTES
+// ======================================
 
-// Public authentication endpoints.
+// Login rate limiter.
+
 app.use("/api/auth/login", loginLimiter);
+
+// Login, logout and current user.
 
 app.use("/api/auth", authRoutes);
 
+// ======================================
+// USER MANAGEMENT ROUTES
+// ======================================
+
+// All user-management routes have their own:
+// 1. authenticateUser
+// 2. authorizeRoles("admin")
+
+app.use("/api/users", userRoutes);
 
 // ======================================
-// AUTHENTICATION PROTECTION
+// GLOBAL AUTHENTICATION
 // ======================================
 
-// All remaining API endpoints require authentication.
+// Every remaining API endpoint requires authentication.
+
 app.use("/api", authenticateUser);
-
 
 // ======================================
 // HEALTH CHECK
 // ======================================
 
-// Keep health check public for Docker.
+// Public endpoint for Docker health checks.
+
 app.get("/health", (req, res) => {
 
     res.json({
@@ -174,54 +203,60 @@ app.get("/health", (req, res) => {
 
 });
 
-
 // ======================================
 // SENSOR READING TEST
 // ======================================
 
-app.post("/api/readings/test", (req, res) => {
+// Admin and operator only.
 
-    const result = validateSensorData(req.body);
+app.post(
+    "/api/readings/test",
+    authorizeRoles("admin", "operator"),
+    (req, res) => {
 
-    if (!result.valid) {
-        return res.status(400).json({
-            success: false,
-            message: "Sensor data validation failed",
-            errors: result.errors
-        });
+        const result = validateSensorData(req.body);
+
+        if (!result.valid) {
+            return res.status(400).json({
+                success: false,
+                message: "Sensor data validation failed",
+                errors: result.errors
+            });
+        }
+
+        try {
+
+            const storageResult = saveReading(req.body);
+
+            console.log("Sensor reading saved to CSV:", req.body);
+
+            return res.status(201).json({
+                success: true,
+                message: "Sensor reading validated and saved successfully",
+                storage: "CSV",
+                file: storageResult.file,
+                data: req.body
+            });
+
+        } catch (error) {
+
+            console.error("CSV storage error:", error.message);
+
+            return res.status(500).json({
+                success: false,
+                message: "Failed to save sensor reading"
+            });
+
+        }
+
     }
-
-    try {
-
-        const storageResult = saveReading(req.body);
-
-        console.log("Sensor reading saved to CSV:", req.body);
-
-        return res.status(201).json({
-            success: true,
-            message: "Sensor reading validated and saved successfully",
-            storage: "CSV",
-            file: storageResult.file,
-            data: req.body
-        });
-
-    } catch (error) {
-
-        console.error("CSV storage error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to save sensor reading"
-        });
-
-    }
-
-});
-
+);
 
 // ======================================
 // QUEUE STATISTICS
 // ======================================
+
+// Admin, operator and viewer.
 
 app.get("/api/queue/stats", (req, res) => {
 
@@ -236,19 +271,22 @@ app.get("/api/queue/stats", (req, res) => {
 
     } catch (error) {
 
+        console.error("Queue statistics error:", error.message);
+
         res.status(500).json({
             success: false,
-            message: error.message
+            message: "Unable to retrieve queue statistics."
         });
 
     }
 
 });
 
-
 // ======================================
 // AVAILABLE REPORT DATES
 // ======================================
+
+// Admin, operator and viewer.
 
 app.get("/api/reports/dates", (req, res) => {
 
@@ -263,19 +301,22 @@ app.get("/api/reports/dates", (req, res) => {
 
     } catch (error) {
 
+        console.error("Report dates error:", error.message);
+
         res.status(500).json({
             success: false,
-            message: error.message
+            message: "Unable to retrieve report dates."
         });
 
     }
 
 });
 
-
 // ======================================
 // DAILY READINGS
 // ======================================
+
+// Admin, operator and viewer.
 
 app.get("/api/readings/daily", (req, res) => {
 
@@ -301,92 +342,109 @@ app.get("/api/readings/daily", (req, res) => {
 
     } catch (error) {
 
+        console.error("Daily readings error:", error.message);
+
         res.status(500).json({
             success: false,
-            message: error.message
+            message: "Unable to retrieve daily readings."
         });
 
     }
 
 });
-
 
 // ======================================
 // CSV EXPORT
 // ======================================
 
-app.get("/api/readings/export", (req, res) => {
+// Admin and operator only.
 
-    try {
+app.get(
+    "/api/readings/export",
+    authorizeRoles("admin", "operator"),
+    (req, res) => {
 
-        const { date } = req.query;
+        try {
 
-        if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-            return res.status(400).json({
+            const { date } = req.query;
+
+            if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Provide a valid date in YYYY-MM-DD format."
+                });
+            }
+
+            const filePath = getDailyCsvPath(date);
+
+            if (!fs.existsSync(filePath)) {
+                return res.status(404).json({
+                    success: false,
+                    message: "No CSV report found for this date."
+                });
+            }
+
+            res.download(filePath, `${date}.csv`);
+
+        } catch (error) {
+
+            console.error("CSV export error:", error.message);
+
+            res.status(500).json({
                 success: false,
-                message: "Provide a valid date in YYYY-MM-DD format."
+                message: "Unable to export CSV report."
             });
+
         }
-
-        const filePath = getDailyCsvPath(date);
-
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({
-                success: false,
-                message: "No CSV report found for this date."
-            });
-        }
-
-        res.download(filePath, `${date}.csv`);
-
-    } catch (error) {
-
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
 
     }
-
-});
-
+);
 
 // ======================================
 // MANUAL CIDCO SUBMISSION
 // ======================================
 
-app.post("/api/cidco/submit", async (req, res) => {
+// Admin and operator only.
 
-    try {
+app.post(
+    "/api/cidco/submit",
+    authorizeRoles("admin", "operator"),
+    async (req, res) => {
 
-        const { date } = req.body;
+        try {
 
-        if (!date) {
-            return res.status(400).json({
+            const { date } = req.body;
+
+            if (!date) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Report date is required."
+                });
+            }
+
+            const result = await submitDailyCsv(date);
+
+            res.status(result.success ? 200 : 400).json(result);
+
+        } catch (error) {
+
+            console.error("CIDCO submission error:", error.message);
+
+            res.status(500).json({
                 success: false,
-                message: "Report date is required."
+                message: "Unable to submit report to CIDCO."
             });
+
         }
 
-        const result = await submitDailyCsv(date);
-
-        res.status(result.success ? 200 : 400).json(result);
-
-    } catch (error) {
-
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
-
     }
-
-});
-
+);
 
 // ======================================
 // CIDCO STATISTICS
 // ======================================
+
+// Admin, operator and viewer.
 
 app.get("/api/cidco/stats", (req, res) => {
 
@@ -411,19 +469,22 @@ app.get("/api/cidco/stats", (req, res) => {
 
     } catch (error) {
 
+        console.error("CIDCO statistics error:", error.message);
+
         res.status(500).json({
             success: false,
-            message: error.message
+            message: "Unable to retrieve CIDCO statistics."
         });
 
     }
 
 });
 
-
 // ======================================
 // CIDCO SUBMISSION STATUS
 // ======================================
+
+// Admin, operator and viewer.
 
 app.get("/api/cidco/status", (req, res) => {
 
@@ -447,15 +508,16 @@ app.get("/api/cidco/status", (req, res) => {
 
     } catch (error) {
 
+        console.error("CIDCO status error:", error.message);
+
         res.status(500).json({
             success: false,
-            message: error.message
+            message: "Unable to retrieve CIDCO submission status."
         });
 
     }
 
 });
-
 
 // ======================================
 // SERVER STARTUP
@@ -466,6 +528,10 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
 
     console.log(`Server running at http://localhost:${PORT}`);
+
+    console.log("Authentication enabled.");
+    console.log("User management routes enabled.");
+    console.log("Role-based access control enabled.");
 
     startMqttClient();
 
