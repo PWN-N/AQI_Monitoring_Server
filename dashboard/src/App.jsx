@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import Login from "./Login";
-import UserManagement from "./UserManagement";
+import UserManagement from "./userManagement";
 import "./App.css";
 
 function Icon({ name, size = 18 }) {
