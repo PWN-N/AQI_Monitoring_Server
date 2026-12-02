@@ -106,6 +106,22 @@ function validateRequestOrigin(req, res, next) {
         });
     }
 
+    const isProduction = process.env.NODE_ENV === "production";
+
+    // Explicit development origins.
+    const developmentOrigins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ];
+
+    // Additional origins can be configured through environment variables.
+    const configuredOrigins = (
+        process.env.ALLOWED_ORIGINS || ""
+    )
+        .split(",")
+        .map(value => value.trim())
+        .filter(Boolean);
+
     const forwardedProto = req.get("x-forwarded-proto");
 
     const protocol = forwardedProto
@@ -114,7 +130,17 @@ function validateRequestOrigin(req, res, next) {
 
     const expectedOrigin = `${protocol}://${req.get("host")}`;
 
-    if (origin !== expectedOrigin) {
+    const allowedOrigins = [
+        expectedOrigin,
+        ...configuredOrigins
+    ];
+
+    // Allow Vite frontend only outside production.
+    if (!isProduction) {
+        allowedOrigins.push(...developmentOrigins);
+    }
+
+    if (!allowedOrigins.includes(origin)) {
         return res.status(403).json({
             success: false,
             message: "Invalid request origin."

@@ -92,9 +92,9 @@ function Dashboard({ user, onLogout }) {
   const [readings, setReadings] = useState([]);
   const [search, setSearch] = useState("");
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [submissionLoading, setSubmissionLoading] = useState(false);
-  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(true);
   const [logoutLoading, setLogoutLoading] = useState(false);
 
   const [error, setError] = useState("");
@@ -113,7 +113,7 @@ function Dashboard({ user, onLogout }) {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
-  // Role-based permissions.
+  // Role-based permissions
   const canManageSubmissions =
     user.role === "admin" || user.role === "operator";
 
@@ -143,22 +143,23 @@ function Dashboard({ user, onLogout }) {
         return availableDates.at(-1) || "";
       });
 
+      if (availableDates.length === 0) {
+        setLoading(false);
+        setStatusLoading(false);
+      }
+
       setError("");
     } catch (err) {
       setError(err.message);
+      setLoading(false);
+      setStatusLoading(false);
     }
   }
 
   async function fetchReadings(date) {
-    if (!date) {
-      setReadings([]);
-      return;
-    }
+    if (!date) return;
 
     try {
-      setLoading(true);
-      setError("");
-
       const response = await fetch(
         `/api/readings/daily?date=${encodeURIComponent(date)}`,
         { credentials: "same-origin" }
@@ -167,6 +168,8 @@ function Dashboard({ user, onLogout }) {
       if (!response.ok) {
         throw new Error("Could not retrieve sensor readings.");
       }
+
+      setError("");
 
       const data = await response.json();
       setReadings(data.readings || []);
@@ -179,21 +182,9 @@ function Dashboard({ user, onLogout }) {
   }
 
   async function fetchSubmissionStatus(date) {
-    if (!date) {
-      setSubmissionRecords([]);
-      setSubmissionStats({
-        submitted: 0,
-        failed: 0,
-        processing: 0,
-        unknown: 0,
-      });
-      return;
-    }
+    if (!date) return;
 
     try {
-      setStatusLoading(true);
-      setSubmissionError("");
-
       const [statsResponse, statusResponse] = await Promise.all([
         fetch(`/api/cidco/stats?date=${encodeURIComponent(date)}`, {
           credentials: "same-origin",
@@ -206,6 +197,8 @@ function Dashboard({ user, onLogout }) {
       if (!statsResponse.ok || !statusResponse.ok) {
         throw new Error("Could not retrieve CIDCO submission status.");
       }
+
+      setSubmissionError("");
 
       const statsData = await statsResponse.json();
       const statusData = await statusResponse.json();
@@ -220,6 +213,9 @@ function Dashboard({ user, onLogout }) {
   }
 
   async function refreshDashboard() {
+    setLoading(true);
+    setStatusLoading(true);
+
     await fetchDates();
 
     if (selectedDate) {
@@ -280,6 +276,8 @@ function Dashboard({ user, onLogout }) {
   }, []);
 
   useEffect(() => {
+    if (!selectedDate) return;
+
     fetchReadings(selectedDate);
     fetchSubmissionStatus(selectedDate);
   }, [selectedDate]);
@@ -732,7 +730,25 @@ function Dashboard({ user, onLogout }) {
                 <select
                   id="report-date"
                   value={selectedDate}
-                  onChange={(event) => setSelectedDate(event.target.value)}
+                  onChange={(event) => {
+                    const date = event.target.value;
+
+                    setSelectedDate(date);
+                    setLoading(Boolean(date));
+                    setStatusLoading(Boolean(date));
+
+                    if (!date) {
+                      setReadings([]);
+                      setSubmissionRecords([]);
+                      setSubmissionStats({
+                        submitted: 0,
+                        failed: 0,
+                        processing: 0,
+                        unknown: 0,
+                      });
+                      setSubmissionError("");
+                    }
+                  }}
                 >
                   <option value="">Select a date</option>
 
