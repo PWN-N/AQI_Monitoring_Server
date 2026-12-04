@@ -1,6 +1,14 @@
-/*pipeline {
+pipeline {
+
+    // =================================
+    // PIPELINE CONFIGURATION
+    // =================================
 
     agent any
+
+    // =================================
+    // ENVIRONMENT VARIABLES
+    // =================================
 
     environment {
         DOCKER_ID = 'pwnnanaware'
@@ -15,6 +23,11 @@
 
     stages {
 
+        // =================================
+        // 1. CHECKOUT
+        // Pull source code from GitHub
+        // =================================
+
         stage('Checkout') {
             steps {
                 git branch: 'main',
@@ -22,8 +35,14 @@
             }
         }
 
+        // =================================
+        // 2. BUILD
+        // Build backend and frontend images
+        // =================================
+
         stage('Build') {
             steps {
+
                 echo 'Building backend Docker image'
 
                 sh '''
@@ -44,8 +63,14 @@
             }
         }
 
+        // =================================
+        // 3. PUSH
+        // Push Docker images to Docker Hub
+        // =================================
+
         stage('Push') {
             steps {
+
                 withCredentials([
                     usernamePassword(
                         credentialsId: 'dockerhub-credentials',
@@ -56,6 +81,7 @@
 
                     sh '''
                         set +x
+
                         echo "$DOCKER_PASSWORD" |
                         docker login -u "$DOCKER_USERNAME" --password-stdin
 
@@ -71,7 +97,12 @@
             }
         }
 
-        stage('Deploy to EC2') {
+        // =================================
+        // 4. TEST EC2 SSH
+        // Verify Jenkins can connect to EC2
+        // =================================
+
+        stage('Test EC2 SSH') {
             steps {
 
                 sshagent(credentials: ['ec2-ssh-key']) {
@@ -79,48 +110,10 @@
                     sh '''
                         ssh -o StrictHostKeyChecking=accept-new \
                         $EC2_USER@$EC2_HOST \
-                        "cd $EC2_DIR &&
-                        docker compose pull &&
-                        docker compose up -d"
+                        "echo 'Jenkins connected to AQI EC2 successfully'"
                     '''
                 }
             }
-        }
-
-        stage('Verify Deployment') {
-            steps {
-
-                sshagent(credentials: ['ec2-ssh-key']) {
-
-                    sh '''
-                        ssh -o StrictHostKeyChecking=accept-new \
-                        $EC2_USER@$EC2_HOST \
-                        "docker inspect --format='{{.State.Health.Status}}' aqi-backend"
-                    '''
-                }
-            }
-        }
-    }
-
-    post {
-        success {
-            echo 'AQI deployment completed successfully!'
-        }
-
-        failure {
-            echo 'AQI deployment failed. Check Jenkins console output.'
-        }
-    }
-}*/
-
-stage('Test EC2 SSH') {
-    steps {
-        sshagent(credentials: ['ec2-ssh-key']) {
-            sh '''
-                ssh -o StrictHostKeyChecking=accept-new \
-                ubuntu@54.66.70.83 \
-                "echo 'Jenkins connected to AQI EC2 successfully'"
-            '''
         }
     }
 }
