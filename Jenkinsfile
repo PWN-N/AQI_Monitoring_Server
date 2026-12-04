@@ -1,15 +1,13 @@
 pipeline {
 
-    // =================================
-    // PIPELINE CONFIGURATION
-    // =================================
-
     agent any
 
-    // =================================
-    // ENVIRONMENT VARIABLES
-    // =================================
+    options {
+        skipDefaultCheckout(true)
+        timestamps()
+    }
 
+    // ENVIRONMENT VARIABLES
     environment {
         DOCKER_ID = 'pwnnanaware'
 
@@ -22,23 +20,20 @@ pipeline {
     }
 
     stages {
-
-        // =================================
         // 1. CHECKOUT
         // Pull source code from GitHub
-        // =================================
 
         stage('Checkout') {
             steps {
+                echo 'Checking out source code from GitHub'
+
                 git branch: 'main',
                     url: 'https://github.com/PWN-N/AQI_Monitoring_Server.git'
             }
         }
 
-        // =================================
         // 2. BUILD
         // Build backend and frontend images
-        // =================================
 
         stage('Build') {
             steps {
@@ -63,10 +58,8 @@ pipeline {
             }
         }
 
-        // =================================
         // 3. PUSH
         // Push Docker images to Docker Hub
-        // =================================
 
         stage('Push') {
             steps {
@@ -97,23 +90,64 @@ pipeline {
             }
         }
 
-        // =================================
-        // 4. TEST EC2 SSH
-        // Verify Jenkins can connect to EC2
-        // =================================
+        // 4. DEPLOY
+        stage('Deploy to EC2') {
 
-        stage('Test EC2 SSH') {
             steps {
+
+                echo 'Connecting to AWS EC2'
 
                 sshagent(credentials: ['ec2-ssh-key']) {
 
                     sh '''
+                        set -e
+
                         ssh -o StrictHostKeyChecking=accept-new \
-                        $EC2_USER@$EC2_HOST \
-                        "echo 'Jenkins connected to AQI EC2 successfully'"
+                            "$EC2_USER@$EC2_HOST" "
+
+                            set -e
+
+                            echo 'Connected to EC2 successfully'
+
+                            cd $EC2_DIR
+
+                            echo 'Pulling latest Docker images'
+
+                            docker compose pull
+
+                            echo 'Deploying updated containers'
+
+                            docker compose up -d --remove-orphans
+
+                            echo 'Checking container status'
+
+                            docker compose ps
+
+                            echo 'Verifying backend health'
+
+                            docker inspect \
+                                --format='{{.State.Health.Status}}' \
+                                aqi-backend | grep -qx healthy
+
+                            echo 'Backend is healthy'
+
+                            echo 'Deployment completed successfully'
+                        "
                     '''
                 }
             }
+        }
+    }
+
+    // POST BUILD ACTIONS
+    post {
+
+        success {
+            echo 'AQI CI/CD Pipeline completed successfully!'
+        }
+
+        failure {
+            echo 'AQI CI/CD Pipeline failed. Check Console Output.'
         }
     }
 }
