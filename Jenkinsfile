@@ -1,4 +1,4 @@
-pipeline {
+/*pipeline {
 
     agent any
 
@@ -7,13 +7,13 @@ pipeline {
 
         BACKEND  = "${DOCKER_ID}/aqi-backend"
         FRONTEND = "${DOCKER_ID}/aqi-frontend"
+
+        EC2_HOST = '54.66.70.83'
+        EC2_USER = 'ubuntu'
+        EC2_DIR  = '/home/ubuntu/aqi-deployment'
     }
 
     stages {
-
-        // =================================
-        // 1. CHECKOUT
-        // =================================
 
         stage('Checkout') {
             steps {
@@ -22,53 +22,27 @@ pipeline {
             }
         }
 
-        // =================================
-        // 2. TEST
-        // =================================
-
-        /* stage('Test') {
-            steps {
-                echo 'Testing Backend'
-
-                sh '''
-                    docker run --rm \
-                    --volumes-from "$(hostname)" \
-                    -w "$WORKSPACE" \
-                    node:22-alpine \
-                    sh -c "npm ci && npm test"
-                '''
-
-                echo 'Testing Frontend'
-
-                sh '''
-                    docker run --rm \
-                    --volumes-from "$(hostname)" \
-                    -w "$WORKSPACE/dashboard" \
-                    node:22-alpine \
-                    sh -c "npm ci && npm test"
-                '''
-            }
-        } */
-
-        // =================================
-        // 3. BUILD
-        // =================================
-
         stage('Build') {
             steps {
                 echo 'Building backend Docker image'
 
-                sh 'docker build -t $BACKEND:$BUILD_NUMBER -f Dockerfile .'
+                sh '''
+                    docker build \
+                    -t $BACKEND:$BUILD_NUMBER \
+                    -t $BACKEND:latest \
+                    -f Dockerfile .
+                '''
 
                 echo 'Building frontend Docker image'
 
-                sh 'docker build -t $FRONTEND:$BUILD_NUMBER -f dashboard/Dockerfile ./dashboard'
+                sh '''
+                    docker build \
+                    -t $FRONTEND:$BUILD_NUMBER \
+                    -t $FRONTEND:latest \
+                    -f dashboard/Dockerfile ./dashboard
+                '''
             }
         }
-
-        // =================================
-        // 4. PUSH
-        // =================================
 
         stage('Push') {
             steps {
@@ -80,15 +54,73 @@ pipeline {
                     )
                 ]) {
 
-                    sh 'echo $DOCKER_PASSWORD | docker login -u $DOCKER_USERNAME --password-stdin'
+                    sh '''
+                        set +x
+                        echo "$DOCKER_PASSWORD" |
+                        docker login -u "$DOCKER_USERNAME" --password-stdin
 
-                    sh 'docker push $BACKEND:$BUILD_NUMBER'
+                        docker push $BACKEND:$BUILD_NUMBER
+                        docker push $BACKEND:latest
 
-                    sh 'docker push $FRONTEND:$BUILD_NUMBER'
+                        docker push $FRONTEND:$BUILD_NUMBER
+                        docker push $FRONTEND:latest
 
-                    sh 'docker logout'
+                        docker logout
+                    '''
                 }
             }
+        }
+
+        stage('Deploy to EC2') {
+            steps {
+
+                sshagent(credentials: ['ec2-ssh-key']) {
+
+                    sh '''
+                        ssh -o StrictHostKeyChecking=accept-new \
+                        $EC2_USER@$EC2_HOST \
+                        "cd $EC2_DIR &&
+                        docker compose pull &&
+                        docker compose up -d"
+                    '''
+                }
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+
+                sshagent(credentials: ['ec2-ssh-key']) {
+
+                    sh '''
+                        ssh -o StrictHostKeyChecking=accept-new \
+                        $EC2_USER@$EC2_HOST \
+                        "docker inspect --format='{{.State.Health.Status}}' aqi-backend"
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'AQI deployment completed successfully!'
+        }
+
+        failure {
+            echo 'AQI deployment failed. Check Jenkins console output.'
+        }
+    }
+}*/
+
+stage('Test EC2 SSH') {
+    steps {
+        sshagent(credentials: ['ec2-ssh-key']) {
+            sh '''
+                ssh -o StrictHostKeyChecking=accept-new \
+                ubuntu@54.66.70.83 \
+                "echo 'Jenkins connected to AQI EC2 successfully'"
+            '''
         }
     }
 }
