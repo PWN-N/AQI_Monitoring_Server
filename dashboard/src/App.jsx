@@ -914,7 +914,7 @@ function Dashboard({ user, onLogout }) {
 
             <footer className="page-footer">
               <span>
-                © {new Date().getFullYear()} Bitflow. All rights reserved.
+                © {new Date().getFullYear()} Mark Enterprises. All rights reserved.
               </span>
 
               <span>Air Quality Monitoring System</span>
