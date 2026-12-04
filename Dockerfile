@@ -1,4 +1,5 @@
-FROM node:22-alpine
+# Stage 1: Build dependencies
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -8,8 +9,24 @@ RUN apk add --no-cache python3 make g++
 
 RUN npm ci --omit=dev
 
-COPY src/ ./src/
 
+# Stage 2: Production image
+FROM node:22-alpine AS production
+
+WORKDIR /app
+
+# Install runtime library for native modules
+RUN apk add --no-cache libstdc++
+
+# Copy dependencies from builder
+COPY --from=builder /app/node_modules ./node_modules
+
+# Copy application files
+COPY package*.json ./
+COPY src/ ./src/
+COPY scripts/ ./scripts/
+
+# Create data directories
 RUN mkdir -p /app/data/readings /app/data/logs
 
 ENV NODE_ENV=production
