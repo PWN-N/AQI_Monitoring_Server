@@ -504,16 +504,21 @@ function Dashboard({ user, onLogout }) {
                     .toUpperCase()}
                 </span>
 
-                <span className="profile-name">{user.name}</span>
+                <span className="profile-name">
+                  {user.name || "Public Viewer"}
+                </span>
               </button>
 
               {profileOpen && (
                 <div className="popover profile-popover">
-                  <strong>{user.name}</strong>
-                  <p>{user.email}</p>
+                  <strong>{user.name || "Public Viewer"}</strong>
+
+                  {user.email && <p>{user.email}</p>}
 
                   <p className="user-role">
-                    {user.role?.toUpperCase()}
+                    {user.role === "viewer"
+                      ? "PUBLIC VIEWER"
+                      : user.role?.toUpperCase()}
                   </p>
 
                   <button
@@ -522,7 +527,11 @@ function Dashboard({ user, onLogout }) {
                     disabled={logoutLoading}
                   >
                     <Icon name="logout" size={15} />
-                    {logoutLoading ? "Signing out..." : "Sign out"}
+                    {logoutLoading
+                      ? "Signing out..."
+                      : user.role === "viewer"
+                        ? "Exit viewer session"
+                        : "Sign out"}
                   </button>
                 </div>
               )}
@@ -620,7 +629,7 @@ function Dashboard({ user, onLogout }) {
                   </strong>
 
                   <p>
-                    Only readings not previously submitted will be considered.
+                    View the submission status of readings for the selected date.
                   </p>
                 </div>
 
@@ -723,7 +732,7 @@ function Dashboard({ user, onLogout }) {
                 <h1>Daily reports</h1>
 
                 <p className="page-description">
-                  View recorded sensor measurements and manage CIDCO submissions.
+                  View recorded sensor measurements and CIDCO submission status.
                 </p>
               </div>
 
