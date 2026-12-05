@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Login from "./Login";
 import UserManagement from "./userManagement";
+import CustomSelect from "./CustomSelect";
 import "./App.css";
 
 function Icon({ name, size = 18 }) {
@@ -582,21 +583,18 @@ function Dashboard({ user, onLogout }) {
                 <div className="date-control">
                   <label htmlFor="cidco-report-date">REPORT DATE</label>
 
-                  <select
+                  <CustomSelect
                     id="cidco-report-date"
                     value={selectedDate}
                     onChange={(event) =>
                       setSelectedDate(event.target.value)
                     }
-                  >
-                    <option value="">Select a date</option>
-
-                    {dates.map((date) => (
-                      <option key={date} value={date}>
-                        {formatDate(date)}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select a date"
+                    options={dates.map((date) => ({
+                      value: date,
+                      label: formatDate(date),
+                    }))}
+                  />
                 </div>
               </div>
 
@@ -811,21 +809,18 @@ function Dashboard({ user, onLogout }) {
                 <div className="date-control">
                   <label htmlFor="report-date">REPORT DATE</label>
 
-                  <select
+                  <CustomSelect
                     id="report-date"
                     value={selectedDate}
                     onChange={(event) =>
                       setSelectedDate(event.target.value)
                     }
-                  >
-                    <option value="">Select a date</option>
-
-                    {dates.map((date) => (
-                      <option key={date} value={date}>
-                        {formatDate(date)}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select a date"
+                    options={dates.map((date) => ({
+                      value: date,
+                      label: formatDate(date),
+                    }))}
+                  />
                 </div>
 
                 <div className="search-control">
