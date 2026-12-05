@@ -190,6 +190,7 @@ app.use("/api", (req, res, next) => {
 // Login rate limiter.
 
 app.use("/api/auth/login", loginLimiter);
+app.use("/api/auth/viewer", loginLimiter);
 
 // Login, logout and current user.
 

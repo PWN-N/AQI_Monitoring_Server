@@ -5,7 +5,8 @@ const router = express.Router();
 const {
     login,
     logout,
-    getCurrentUser
+    getCurrentUser,
+    createViewerSession
 } = require("./authController");
 
 const {
@@ -21,6 +22,10 @@ router.post("/login", login);
 // POST /api/auth/logout
 // Logout user
 router.post("/logout", authenticateUser, logout);
+
+// POST /api/auth/viewer
+// Create public read-only viewer session
+router.post("/viewer", createViewerSession);
 
 
 // GET /api/auth/me
