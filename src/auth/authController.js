@@ -188,5 +188,6 @@ function getCurrentUser(req, res) {
 module.exports = {
     login,
     logout,
-    getCurrentUser
+    getCurrentUser,
+    createViewerSession
 };
