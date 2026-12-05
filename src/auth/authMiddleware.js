@@ -26,6 +26,22 @@ function authenticateUser(req, res, next) {
             }
         );
 
+        // Handle signed public viewer sessions
+if (
+    decoded.sub === "public-viewer" &&
+    decoded.role === "viewer" &&
+    decoded.sessionType === "public-viewer"
+) {
+    req.user = {
+        id: null,
+        name: "Public Viewer",
+        email: null,
+        role: "viewer"
+    };
+
+    return next();
+}
+
         // Retrieve latest user information from database
         const user = db.prepare(`
             SELECT id, name, email, role, is_active
