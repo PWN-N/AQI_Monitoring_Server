@@ -174,3 +174,22 @@
     line-height: 1.6;
     color: #777;
 }
+
+/* Fix role dropdown hover and selection colors */
+.login-field select {
+    background-color: #ffffff;
+    color: #111111;
+    color-scheme: light;
+}
+
+.login-field select option {
+    background-color: #ffffff;
+    color: #111111;
+}
+
+.login-field select option:hover,
+.login-field select option:focus,
+.login-field select option:checked {
+    background-color: #eaeaea;
+    color: #111111;
+}
