@@ -108,6 +108,55 @@ async function login(req, res) {
     }
 }
 
+// Public viewer session
+function createViewerSession(req, res) {
+    try {
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({
+                success: false,
+                message: "Authentication service is not configured."
+            });
+        }
+
+        const token = jwt.sign(
+            {
+                sub: "public-viewer",
+                role: "viewer",
+                sessionType: "public-viewer"
+            },
+            process.env.JWT_SECRET,
+            {
+                expiresIn: "8h",
+                issuer: "aqi-monitoring-server",
+                audience: "aqi-monitoring-dashboard"
+            }
+        );
+
+        res.cookie(COOKIE_NAME, token, {
+            ...COOKIE_OPTIONS,
+            maxAge: 8 * 60 * 60 * 1000
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Viewer session created.",
+            user: {
+                id: null,
+                name: "Public Viewer",
+                email: null,
+                role: "viewer"
+            }
+        });
+
+    } catch (error) {
+        console.error("Viewer session error:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to create viewer session."
+        });
+    }
+}
 
 // Logout controller
 function logout(req, res) {
