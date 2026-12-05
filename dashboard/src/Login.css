@@ -193,27 +193,3 @@
     background-color: #eaeaea;
     color: #111111;
 }
-
-/* Global dropdown readability fix */
-select {
-    background-color: #ffffff !important;
-    color: #111111 !important;
-    border: 1px solid #d5d5d5;
-}
-
-select option {
-    background-color: #ffffff !important;
-    color: #111111 !important;
-}
-
-/* Selected option */
-select option:checked {
-    background-color: #e8e8e8 !important;
-    color: #111111 !important;
-}
-
-/* Dropdown focus */
-select:focus {
-    outline: none;
-    border-color: #111111;
-}
