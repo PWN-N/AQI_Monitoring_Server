@@ -1,31 +1,31 @@
-pipeline {
 
+pipeline {
     agent any
 
     options {
         skipDefaultCheckout(true)
         timestamps()
+        disableConcurrentBuilds()
     }
 
-    // ENVIRONMENT VARIABLES
     environment {
         DOCKER_ID = 'pwnnanaware'
 
         BACKEND  = "${DOCKER_ID}/aqi-backend"
         FRONTEND = "${DOCKER_ID}/aqi-frontend"
 
-        EC2_HOST = '54.66.70.83'
+        EC2_HOST = '13.207.247.125'
         EC2_USER = 'ubuntu'
         EC2_DIR  = '/home/ubuntu/aqi-deployment'
     }
 
     stages {
+
         // 1. CHECKOUT
-        // Pull source code from GitHub
 
         stage('Checkout') {
             steps {
-                echo 'Checking out source code from GitHub'
+                echo 'Checking out AQI source code'
 
                 git branch: 'main',
                     url: 'https://github.com/PWN-N/AQI_Monitoring_Server.git'
@@ -33,12 +33,10 @@ pipeline {
         }
 
         // 2. BUILD
-        // Build backend and frontend images
 
         stage('Build') {
             steps {
-
-                echo 'Building backend Docker image'
+                echo 'Building backend image'
 
                 sh '''
                     docker build \
@@ -47,7 +45,7 @@ pipeline {
                     -f Dockerfile .
                 '''
 
-                echo 'Building frontend Docker image'
+                echo 'Building frontend image'
 
                 sh '''
                     docker build \
@@ -59,11 +57,9 @@ pipeline {
         }
 
         // 3. PUSH
-        // Push Docker images to Docker Hub
 
         stage('Push') {
             steps {
-
                 withCredentials([
                     usernamePassword(
                         credentialsId: 'dockerhub-credentials',
@@ -71,9 +67,11 @@ pipeline {
                         passwordVariable: 'DOCKER_PASSWORD'
                     )
                 ]) {
-
                     sh '''
+                        set -e
                         set +x
+
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
                         echo "$DOCKER_PASSWORD" |
                         docker login -u "$DOCKER_USERNAME" --password-stdin
@@ -83,71 +81,105 @@ pipeline {
 
                         docker push $FRONTEND:$BUILD_NUMBER
                         docker push $FRONTEND:latest
-
-                        docker logout
                     '''
                 }
             }
         }
 
         // 4. DEPLOY
-        stage('Deploy to EC2') {
 
+        stage('Deploy to AWS EC2') {
             steps {
-
-                echo 'Connecting to AWS EC2'
+                echo 'Deploying AQI application to production EC2'
 
                 sshagent(credentials: ['ec2-ssh-key']) {
 
                     sh '''
                         set -e
 
-                        ssh -o StrictHostKeyChecking=accept-new \
-                            "$EC2_USER@$EC2_HOST" "
+                        ssh \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$EC2_USER@$EC2_HOST" \
+                            "bash -s -- '$EC2_DIR'" <<'REMOTE'
 
-                            set -e
+                        set -euo pipefail
 
-                            echo 'Connected to EC2 successfully'
+                        EC2_DIR="$1"
 
-                            cd $EC2_DIR
+                        echo "Connected to production EC2"
 
-                            echo 'Pulling latest Docker images'
+                        cd "$EC2_DIR"
 
-                            docker compose pull
+                        echo "Validating Docker Compose configuration"
 
-                            echo 'Deploying updated containers'
+                        docker compose config --quiet
 
-                            docker compose up -d --remove-orphans
+                        echo "Pulling latest images"
 
-                            echo 'Checking container status'
+                        docker compose pull
 
-                            docker compose ps
+                        echo "Deploying containers"
 
-                            echo 'Verifying backend health'
+                        docker compose up -d --remove-orphans
 
-                            docker inspect \
+                        echo "Checking container status"
+
+                        docker compose ps
+
+                        echo "Waiting for backend health check"
+
+                        for attempt in $(seq 1 30); do
+
+                            STATUS=$(docker inspect \
                                 --format='{{.State.Health.Status}}' \
-                                aqi-backend | grep -qx healthy
+                                aqi-backend 2>/dev/null || true)
 
-                            echo 'Backend is healthy'
+                            if [ "$STATUS" = "healthy" ]; then
+                                break
+                            fi
 
-                            echo 'Deployment completed successfully'
-                        "
+                            echo "Backend status: ${STATUS:-starting}. Attempt $attempt/30"
+
+                            sleep 5
+                        done
+
+                        if [ "$STATUS" != "healthy" ]; then
+                            echo "Backend health verification failed"
+                            docker logs --tail 100 aqi-backend
+                            exit 1
+                        fi
+
+                        echo "Backend is healthy"
+
+                        echo "Checking frontend container"
+
+                        docker inspect \
+                            --format='{{.State.Status}}' \
+                            aqi-frontend | grep -qx running
+
+                        echo "Frontend is running"
+
+                        echo "Production deployment completed successfully"
+
+REMOTE
                     '''
                 }
             }
         }
     }
 
-    // POST BUILD ACTIONS
     post {
-
         success {
-            echo 'AQI CI/CD Pipeline completed successfully!'
+            echo 'AQI CI/CD pipeline completed successfully!'
         }
 
         failure {
-            echo 'AQI CI/CD Pipeline failed. Check Console Output.'
+            echo 'AQI CI/CD pipeline failed. Check Console Output.'
+        }
+
+        always {
+            echo 'AQI deployment pipeline execution finished.'
         }
     }
 }
