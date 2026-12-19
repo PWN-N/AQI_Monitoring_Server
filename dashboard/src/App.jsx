@@ -160,12 +160,14 @@ function Dashboard({ user, onLogout }) {
     }
   }
 
-  async function fetchReadings(date) {
+  async function fetchReadings(date, { silent = false } = {}) {
     if (!date) return;
 
     try {
-      setLoading(true);
-      setError("");
+      // Background live updates must not replace the table with a
+      // loading screen. Keep the existing readings visible.
+      if (!silent) setLoading(true);
+      if (!silent) setError("");
 
       const response = await fetch(
         `/api/readings/daily?date=${encodeURIComponent(date)}`,
@@ -178,11 +180,18 @@ function Dashboard({ user, onLogout }) {
 
       const data = await response.json();
       setReadings(data.readings || []);
+
+      if (silent) setError("");
     } catch (err) {
-      setReadings([]);
-      setError(err.message);
+      // Do not clear the current table when a background refresh fails.
+      if (!silent) {
+        setReadings([]);
+        setError(err.message);
+      } else {
+        console.error("Background readings update failed:", err);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
@@ -309,12 +318,12 @@ function Dashboard({ user, onLogout }) {
 
         console.log("New sensor reading received:", readingEvent);
 
-        // Reload readings only when the new reading belongs
-        // to the currently selected report date.
+        // Refresh the selected report silently. This updates React state
+        // without showing the initial loading screen or reloading the page.
         if (readingEvent.date === selectedDate) {
-          fetchReadings(selectedDate);
+          fetchReadings(selectedDate, { silent: true });
         } else {
-          // Update available dates if a new date has arrived.
+          // A reading for another date may create a new daily report.
           fetchDates();
         }
       } catch (err) {
@@ -927,7 +936,9 @@ function Dashboard({ user, onLogout }) {
                         const status = getStatus(reading);
 
                         return (
-                          <tr key={`${reading.timestamp}-${index}`}>
+                          <tr
+                            key={`${reading.device_id || "device"}-${reading.timestamp || index}`}
+                          >
                             <td className="timestamp-cell">
                               {formatTime(reading.timestamp)}
                             </td>
