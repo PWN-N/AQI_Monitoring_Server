@@ -12,7 +12,6 @@ const {
     markReadingProcessed
 } = require("./deduplication");
 
-// Live dashboard notifications.
 const {
     broadcastReadingSaved
 } = require("./liveUpdates");
@@ -34,8 +33,6 @@ const CONNECT_TIMEOUT = Number(
     process.env.MQTT_CONNECT_TIMEOUT || 30000
 );
 
-
-// Generate a unique fingerprint for each reading.
 function createReadingFingerprint(reading) {
     const uniqueData = [
         reading.site_id,
@@ -54,11 +51,7 @@ function createReadingFingerprint(reading) {
         .digest("hex");
 }
 
-
-// Start MQTT client.
 function startMqttClient() {
-
-    // Check MQTT configuration.
     if (!MQTT_URL || !MQTT_USERNAME || !MQTT_PASSWORD) {
         throw new Error(
             "MQTT configuration missing. Check MQTT_URL, MQTT_USERNAME and MQTT_PASSWORD in .env"
@@ -81,56 +74,60 @@ function startMqttClient() {
         username: MQTT_USERNAME,
         password: MQTT_PASSWORD,
 
-        // Unique client ID for this backend process.
         clientId: `aqi_backend_${process.pid}`,
 
-        // TLS certificate verification.
         rejectUnauthorized: true,
 
-        // Reconnection configuration.
         reconnectPeriod: RECONNECT_PERIOD,
         connectTimeout: CONNECT_TIMEOUT,
 
-        // Maintain a clean session.
         clean: true
     };
 
-    console.log("Connecting to EMQX Cloud...");
+    const clientId = options.clientId;
+
+    console.log("========== MQTT DIAGNOSTICS ==========");
+    console.log("MQTT client ID:", clientId);
+    console.log("MQTT protocol:", "MQTT 3.1.1");
     console.log("MQTT topic:", MQTT_TOPIC);
     console.log("MQTT QoS:", MQTT_QOS);
+    console.log("Reconnect period:", RECONNECT_PERIOD);
+    console.log("Connect timeout:", CONNECT_TIMEOUT);
+    console.log("Keepalive:", options.keepalive || 60);
+    console.log("Clean session:", options.clean);
+    console.log("======================================");
+
+    console.log("Connecting to EMQX Cloud...");
 
     const client = mqtt.connect(MQTT_URL, options);
 
-
     // Successful connection.
-    client.on("connect", () => {
-
-        console.log("Connected to EMQX Cloud successfully.");
+    client.on("connect", (connack) => {
+        console.log(
+            `[MQTT CONNECT] ${new Date().toISOString()}`,
+            {
+                clientId,
+                sessionPresent: connack.sessionPresent,
+                returnCode: connack.returnCode
+            }
+        );
 
         client.subscribe(
             MQTT_TOPIC,
             { qos: MQTT_QOS },
             (error, granted) => {
-
                 if (error) {
                     console.error(
-                        "MQTT subscription failed:",
+                        "[MQTT SUBSCRIBE ERROR]",
                         error.message
                     );
                     return;
                 }
 
-                console.log("MQTT subscription successful.");
-
-                granted.forEach(subscription => {
-                    console.log(
-                        `Subscribed: ${subscription.topic}, QoS: ${subscription.qos}`
-                    );
-                });
+                console.log("[MQTT SUBSCRIBE SUCCESS]", granted);
             }
         );
     });
-
 
     // Incoming MQTT messages.
     client.on("message", (topic, message) => {
@@ -139,39 +136,18 @@ function startMqttClient() {
 
         let reading;
 
-        // 1. Parse JSON.
         try {
             reading = JSON.parse(message.toString());
         } catch (error) {
-            console.error(
-                "Invalid MQTT JSON:",
-                error.message
-            );
+            console.error("Invalid MQTT JSON:", error.message);
             return;
         }
 
         console.log("MQTT message received:", topic);
 
-
-        // 2. Validate sensor data.
-        /*const validation = validateSensorData(reading);
-
-        if (!validation.valid) {
-            console.error(
-                "Sensor validation failed:",
-                validation.errors
-            );
-            return;
-        }*/
-
-
-        // 3. Generate fingerprint.
         const fingerprint = createReadingFingerprint(reading);
 
-
-        // 4. Check duplicate readings.
         try {
-
             if (hasProcessedReading(fingerprint)) {
                 console.log(
                     "Duplicate reading ignored:",
@@ -179,21 +155,14 @@ function startMqttClient() {
                 );
                 return;
             }
-
         } catch (error) {
-            console.error(
-                "Deduplication check failed:",
-                error.message
-            );
+            console.error("Deduplication check failed:", error.message);
             return;
         }
 
-
-        // 5. Save reading to daily CSV.
         let storageResult;
 
         try {
-
             storageResult = saveReading(reading);
 
             console.log(
@@ -201,20 +170,12 @@ function startMqttClient() {
                 reading.device_id,
                 storageResult.file
             );
-
         } catch (error) {
-            console.error(
-                "CSV storage failed:",
-                error.message
-            );
+            console.error("CSV storage failed:", error.message);
             return;
         }
 
-
-        // 6. Notify connected dashboards.
-        // This happens only after successful CSV storage.
         try {
-
             broadcastReadingSaved({
                 date: storageResult.date,
                 device_id: reading.device_id,
@@ -225,7 +186,6 @@ function startMqttClient() {
                 "Live dashboard notification sent:",
                 reading.device_id
             );
-
         } catch (error) {
             console.error(
                 "Live dashboard notification failed:",
@@ -233,89 +193,111 @@ function startMqttClient() {
             );
         }
 
-
-        // 7. Add reading to local queue.
         try {
-
             enqueueReading(reading);
-
-            console.log(
-                "Reading added to local queue."
-            );
-
+            console.log("Reading added to local queue.");
         } catch (error) {
-            console.error(
-                "Queue insertion failed:",
-                error.message
-            );
+            console.error("Queue insertion failed:", error.message);
             return;
         }
 
-
-        // 8. Mark reading as processed.
         try {
-
             markReadingProcessed(fingerprint);
 
             console.log(
                 "Reading successfully processed:",
                 reading.device_id
             );
-
         } catch (error) {
             console.error(
                 "Failed to mark reading as processed:",
                 error.message
             );
         }
-
     });
-
 
     // Connection errors.
     client.on("error", (error) => {
-        console.error(
-            "MQTT connection error:",
-            error.message
-        );
+        console.error("[MQTT ERROR]", {
+            timestamp: new Date().toISOString(),
+            name: error.name,
+            message: error.message,
+            code: error.code,
+            errno: error.errno,
+            syscall: error.syscall
+        });
     });
-
 
     // Reconnection.
     client.on("reconnect", () => {
-        console.log(
-            "Reconnecting to EMQX Cloud..."
+        console.warn(
+            "[MQTT RECONNECT]",
+            new Date().toISOString()
         );
     });
-
 
     // Connection closed.
     client.on("close", () => {
-        console.log(
-            "MQTT connection closed."
+        console.warn(
+            "[MQTT CLOSE]",
+            new Date().toISOString(),
+            "Connected:",
+            client.connected
         );
     });
-
 
     // Connection lost.
     client.on("offline", () => {
         console.warn(
-            "MQTT client is offline. Waiting for reconnection."
+            "[MQTT OFFLINE]",
+            new Date().toISOString()
         );
     });
 
+    // MQTT 5 disconnect packet, if applicable.
+    client.on("disconnect", (packet) => {
+        console.warn(
+            "[MQTT DISCONNECT PACKET]",
+            new Date().toISOString(),
+            packet
+        );
+    });
 
     // Connection ended.
     client.on("end", () => {
-        console.log(
-            "MQTT client connection ended."
+        console.warn(
+            "[MQTT END]",
+            new Date().toISOString()
         );
     });
 
+    // Underlying TCP/TLS socket diagnostics.
+    client.on("connect", () => {
+        const stream = client.stream;
+
+        if (!stream) return;
+
+        stream.on("error", (error) => {
+            console.error("[MQTT SOCKET ERROR]", {
+                timestamp: new Date().toISOString(),
+                message: error.message,
+                code: error.code,
+                syscall: error.syscall
+            });
+        });
+
+        stream.on("close", (hadError) => {
+            console.warn(
+                "[MQTT SOCKET CLOSE]",
+                new Date().toISOString(),
+                "Had error:",
+                hadError
+            );
+        });
+    });
 
     return client;
 }
-
 
 module.exports = {
     startMqttClient,
