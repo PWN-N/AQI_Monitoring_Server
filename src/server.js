@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const express = require("express");
@@ -25,6 +26,10 @@ const {
 // ======================================
 
 const { startMqttClient } = require("./mqttClient");
+
+const {
+    addClient
+} = require("./liveUpdates");
 
 const {
     getQueueStats,
@@ -213,6 +218,19 @@ app.use("/api/users", userRoutes);
 // Every remaining API endpoint requires authentication.
 
 app.use("/api", authenticateUser);
+
+// ======================================
+// LIVE SENSOR READING STREAM (SSE)
+// ======================================
+
+// Admin, operator and viewer.
+// Uses the existing authenticated HTTP-only cookie.
+
+app.get("/api/readings/stream", (req, res) => {
+
+    addClient(req, res);
+
+});
 
 // ======================================
 // HEALTH CHECK
@@ -559,6 +577,7 @@ app.listen(PORT, () => {
     console.log("Authentication enabled.");
     console.log("User management routes enabled.");
     console.log("Role-based access control enabled.");
+    console.log("Live sensor reading stream enabled.");
 
     startMqttClient();
 

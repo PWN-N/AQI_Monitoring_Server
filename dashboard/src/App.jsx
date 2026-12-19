@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from "react";
 import Login from "./Login";
 import UserManagement from "./userManagement";
@@ -276,15 +277,64 @@ function Dashboard({ user, onLogout }) {
     }
   }
 
+  // Initial report dates.
   useEffect(() => {
     fetchDates();
   }, []);
 
+  // Fetch readings and CIDCO status when selected date changes.
   useEffect(() => {
     if (!selectedDate) return;
 
     fetchReadings(selectedDate);
     fetchSubmissionStatus(selectedDate);
+  }, [selectedDate]);
+
+  // ======================================
+  // LIVE SENSOR UPDATES USING SSE
+  // ======================================
+
+  useEffect(() => {
+    const eventSource = new EventSource("/api/readings/stream");
+
+    // Connection established.
+    eventSource.addEventListener("connected", () => {
+      console.log("Live sensor stream connected.");
+    });
+
+    // New sensor reading saved by MQTT.
+    eventSource.addEventListener("reading", (event) => {
+      try {
+        const readingEvent = JSON.parse(event.data);
+
+        console.log("New sensor reading received:", readingEvent);
+
+        // Reload readings only when the new reading belongs
+        // to the currently selected report date.
+        if (readingEvent.date === selectedDate) {
+          fetchReadings(selectedDate);
+        } else {
+          // Update available dates if a new date has arrived.
+          fetchDates();
+        }
+      } catch (err) {
+        console.error("Invalid live sensor update:", err);
+      }
+    });
+
+    // EventSource automatically attempts to reconnect.
+    eventSource.onerror = () => {
+      console.warn(
+        "Live sensor stream disconnected. Browser will attempt to reconnect."
+      );
+    };
+
+    // Close the connection when the dashboard unmounts
+    // or when the selected date changes.
+    return () => {
+      eventSource.close();
+      console.log("Live sensor stream closed.");
+    };
   }, [selectedDate]);
 
   const filteredReadings = useMemo(() => {

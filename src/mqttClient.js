@@ -1,3 +1,4 @@
+
 const mqtt = require("mqtt");
 const crypto = require("crypto");
 
@@ -10,6 +11,11 @@ const {
     hasProcessedReading,
     markReadingProcessed
 } = require("./deduplication");
+
+// Live dashboard notifications.
+const {
+    broadcastReadingSaved
+} = require("./liveUpdates");
 
 const MQTT_URL = process.env.MQTT_URL;
 const MQTT_USERNAME = process.env.MQTT_USERNAME;
@@ -130,6 +136,7 @@ function startMqttClient() {
     client.on("message", (topic, message) => {
         console.log("Topic:", topic);
         console.log("Raw message:", message.toString());
+
         let reading;
 
         // 1. Parse JSON.
@@ -183,9 +190,11 @@ function startMqttClient() {
 
 
         // 5. Save reading to daily CSV.
+        let storageResult;
+
         try {
 
-            const storageResult = saveReading(reading);
+            storageResult = saveReading(reading);
 
             console.log(
                 "Sensor reading saved:",
@@ -202,7 +211,30 @@ function startMqttClient() {
         }
 
 
-        // 6. Add reading to local queue.
+        // 6. Notify connected dashboards.
+        // This happens only after successful CSV storage.
+        try {
+
+            broadcastReadingSaved({
+                date: storageResult.date,
+                device_id: reading.device_id,
+                site_id: reading.site_id
+            });
+
+            console.log(
+                "Live dashboard notification sent:",
+                reading.device_id
+            );
+
+        } catch (error) {
+            console.error(
+                "Live dashboard notification failed:",
+                error.message
+            );
+        }
+
+
+        // 7. Add reading to local queue.
         try {
 
             enqueueReading(reading);
@@ -220,7 +252,7 @@ function startMqttClient() {
         }
 
 
-        // 7. Mark reading as processed.
+        // 8. Mark reading as processed.
         try {
 
             markReadingProcessed(fingerprint);
