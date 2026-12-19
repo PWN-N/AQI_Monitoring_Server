@@ -1,3 +1,4 @@
+/*
 const REQUIRED_FIELDS = [
   "site_id",
   "device_id",
@@ -170,4 +171,4 @@ function validateSensorData(data) {
 module.exports = {
   validateSensorData,
   isValidISO8601
-};
+};*/
