@@ -164,8 +164,7 @@ function Dashboard({ user, onLogout }) {
     if (!date) return;
 
     try {
-      // Background live updates must not replace the table with a
-      // loading screen. Keep the existing readings visible.
+      // Silent background updates keep the existing table visible.
       if (!silent) setLoading(true);
       if (!silent) setError("");
 
@@ -183,7 +182,7 @@ function Dashboard({ user, onLogout }) {
 
       if (silent) setError("");
     } catch (err) {
-      // Do not clear the current table when a background refresh fails.
+      // Preserve existing readings if a background request fails.
       if (!silent) {
         setReadings([]);
         setError(err.message);
@@ -318,12 +317,14 @@ function Dashboard({ user, onLogout }) {
 
         console.log("New sensor reading received:", readingEvent);
 
-        // Refresh the selected report silently. This updates React state
-        // without showing the initial loading screen or reloading the page.
-        if (readingEvent.date === selectedDate) {
+        // Always refresh the currently selected report silently.
+        // Do not depend on event date format matching selectedDate.
+        if (selectedDate) {
           fetchReadings(selectedDate, { silent: true });
-        } else {
-          // A reading for another date may create a new daily report.
+        }
+
+        // Refresh available report dates when a new date may have arrived.
+        if (readingEvent.date && readingEvent.date !== selectedDate) {
           fetchDates();
         }
       } catch (err) {
