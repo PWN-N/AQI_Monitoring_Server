@@ -453,9 +453,7 @@ function Dashboard({ user, onLogout }) {
     <div className="app-layout">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">
-            <img src="/logo.png" alt="Air Quality Logo" />
-          </div>
+          <div className="brand-mark">A</div>
           <div className="brand-name">
             <strong>Air Quality</strong>
             <span>Monitoring Portal</span>
