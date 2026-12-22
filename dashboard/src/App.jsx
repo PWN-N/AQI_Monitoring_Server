@@ -287,15 +287,17 @@ function Dashboard({ user, onLogout }) {
 
   // Initial report dates.
   useEffect(() => {
-    fetchDates();
+    void Promise.resolve().then(() => fetchDates());
   }, []);
 
   // Fetch readings and CIDCO status when selected date changes.
   useEffect(() => {
     if (!selectedDate) return;
 
-    fetchReadings(selectedDate);
-    fetchSubmissionStatus(selectedDate);
+    void Promise.resolve().then(() => {
+      fetchReadings(selectedDate);
+      fetchSubmissionStatus(selectedDate);
+    });
   }, [selectedDate]);
 
   // ======================================
@@ -451,8 +453,9 @@ function Dashboard({ user, onLogout }) {
     <div className="app-layout">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">A</div>
-
+          <div className="brand-mark">
+            <img src="/logo.png" alt="Air Quality Logo" />
+          </div>
           <div className="brand-name">
             <strong>Air Quality</strong>
             <span>Monitoring Portal</span>
