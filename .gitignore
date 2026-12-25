@@ -14,6 +14,7 @@ build/
 
 # APPLICATION DATA
 data/
+backups/
 *.csv
 *.log
 

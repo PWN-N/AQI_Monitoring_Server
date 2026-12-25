@@ -15,6 +15,7 @@ const rateLimit = require("express-rate-limit");
 
 const authRoutes = require("./auth/authRoutes");
 const userRoutes = require("./auth/userRoutes");
+const siteRoutes = require("./sites/siteRoutes");
 
 const {
     authenticateUser,
@@ -200,6 +201,7 @@ app.use("/api/auth/viewer", loginLimiter);
 // Login, logout and current user.
 
 app.use("/api/auth", authRoutes);
+app.use("/api/sites", siteRoutes);
 
 // ======================================
 // USER MANAGEMENT ROUTES
