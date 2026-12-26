@@ -4,6 +4,8 @@ const API_URL = "/api/users";
 
 export default function UserManagement({ currentUser }) {
   const [users, setUsers] = useState([]);
+  const [devices, setDevices] = useState([]);
+  const [assignments, setAssignments] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -36,6 +38,26 @@ export default function UserManagement({ currentUser }) {
       }
 
       setUsers(data.users || []);
+      const [sitesResponse, ...assignmentResponses] = await Promise.all([
+        fetch("/api/sites", { credentials: "same-origin" }),
+        ...(data.users || []).filter((item) => item.role === "operator").map((item) =>
+          fetch(`${API_URL}/${item.id}/device-assignment`, { credentials: "same-origin" })
+        ),
+      ]);
+      const sitesData = await sitesResponse.json();
+      const activeSites = (sitesData.sites || []).filter((site) => site.is_active);
+      const deviceResponses = await Promise.all(activeSites.map((site) =>
+        fetch(`/api/sites/${site.id}/devices`, { credentials: "same-origin" })
+      ));
+      const deviceLists = await Promise.all(deviceResponses.map((response) => response.json()));
+      setDevices(activeSites.flatMap((site, index) =>
+        (deviceLists[index].devices || [])
+          .filter((device) => device.is_active)
+          .map((device) => ({ id: device.id, device_id: device.device_id, site_id: site.site_id, site_name: site.name }))
+      ));
+      const operators = (data.users || []).filter((item) => item.role === "operator");
+      const resolved = await Promise.all(assignmentResponses.map((response) => response.json()));
+      setAssignments(Object.fromEntries(operators.map((item, index) => [item.id, resolved[index].assignment])));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -43,8 +65,22 @@ export default function UserManagement({ currentUser }) {
     }
   }
 
+  async function saveAssignment(userId, deviceId) {
+    const url = `${API_URL}/${userId}/device-assignment`;
+    const response = deviceId
+      ? await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device_id: Number(deviceId) }) })
+      : await fetch(url, { method: "DELETE", credentials: "same-origin" });
+    const data = await response.json();
+    if (!response.ok) {
+      setError(data.message || "Unable to update assignment.");
+      return;
+    }
+    setAssignments((previous) => ({ ...previous, [userId]: deviceId ? data.assignment : null }));
+    setSuccess(deviceId ? "Device assignment saved." : "Device assignment removed.");
+  }
+
   useEffect(() => {
-    fetchUsers();
+    void Promise.resolve().then(() => fetchUsers());
   }, []);
 
   // Create user
@@ -407,6 +443,7 @@ export default function UserManagement({ currentUser }) {
                 <th>NAME</th>
                 <th>EMAIL</th>
                 <th>ROLE</th>
+                <th>DEVICE ASSIGNMENT</th>
                 <th>STATUS</th>
                 <th>CREATED</th>
                 <th>ACTIONS</th>
@@ -417,13 +454,13 @@ export default function UserManagement({ currentUser }) {
 
               {loading ? (
                 <tr>
-                  <td colSpan="6" className="table-message">
+                    <td colSpan="7" className="table-message">
                     Loading users...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan="6" className="table-message">
+                    <td colSpan="7" className="table-message">
                     No users found.
                   </td>
                 </tr>
@@ -451,6 +488,22 @@ export default function UserManagement({ currentUser }) {
                           <option value="operator">Operator</option>
                           <option value="viewer">Viewer</option>
                         </select>
+                      </td>
+
+                      <td>
+                        {user.role === "operator" ? (
+                          <select
+                            value={assignments[user.id]?.device_db_id || ""}
+                            onChange={(event) => saveAssignment(user.id, event.target.value)}
+                          >
+                            <option value="">Unassigned</option>
+                            {devices.map((device) => (
+                              <option key={device.id} value={device.id}>
+                                {device.site_name} ({device.site_id}) · {device.device_id}
+                              </option>
+                            ))}
+                          </select>
+                        ) : "—"}
                       </td>
 
                       <td>

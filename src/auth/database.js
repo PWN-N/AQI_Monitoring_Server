@@ -2,14 +2,15 @@ const Database = require("better-sqlite3");
 const path = require("path");
 const fs = require("fs");
 
-const DATA_DIR = path.join(__dirname, "../../data");
+const DATA_DIR = process.env.AQI_DATA_DIR || path.join(__dirname, "../../data");
+const DATABASE_PATH = process.env.AQI_DATABASE_PATH || path.join(DATA_DIR, "auth.sqlite");
 
 // Ensure data directory exists
-fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(path.dirname(DATABASE_PATH), { recursive: true });
 
 // Create database
 const db = new Database(
-    path.join(DATA_DIR, "auth.sqlite")
+    DATABASE_PATH
 );
 
 // Enable foreign keys

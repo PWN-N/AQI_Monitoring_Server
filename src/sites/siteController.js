@@ -27,7 +27,10 @@ function publicSite(site) {
         site_id: site.site_id,
         name: site.name,
         location: site.location,
+        description: site.description || null,
         is_active: Boolean(site.is_active),
+        device_count: site.device_count ?? (site.device_id ? 1 : 0),
+        last_device_seen_at: site.last_device_seen_at || null,
         device: site.device_id
             ? {
                 id: site.device_id,
@@ -44,7 +47,7 @@ function publicSite(site) {
 // CREATE SITE
 function createSite(req, res) {
     try {
-        const { site_id, name, location = null } = req.body;
+        const { site_id, name, location = null, description = null } = req.body || {};
 
         if (
             typeof site_id !== "string" ||
@@ -63,6 +66,10 @@ function createSite(req, res) {
             typeof location === "string"
                 ? location.trim()
                 : null;
+        const cleanDescription =
+            typeof description === "string"
+                ? description.trim()
+                : null;
 
         if (!isValidSiteCode(cleanSiteId)) {
             return res.status(400).json({
@@ -79,6 +86,16 @@ function createSite(req, res) {
         }
 
         if (
+            location !== null &&
+            typeof location !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Location must be a string."
+            });
+        }
+
+        if (
             cleanLocation !== null &&
             cleanLocation.length > 200
         ) {
@@ -88,11 +105,25 @@ function createSite(req, res) {
             });
         }
 
+        if (description !== null && typeof description !== "string") {
+            return res.status(400).json({
+                success: false,
+                message: "Description must be a string."
+            });
+        }
+
+        if (cleanDescription !== null && cleanDescription.length > 500) {
+            return res.status(400).json({
+                success: false,
+                message: "Description cannot exceed 500 characters."
+            });
+        }
+
         const create = db.transaction(() => {
             const result = db.prepare(`
-                INSERT INTO sites (site_id, name, location)
-                VALUES (?, ?, ?)
-            `).run(cleanSiteId, cleanName, cleanLocation);
+                INSERT INTO sites (site_id, name, location, description)
+                VALUES (?, ?, ?, ?)
+            `).run(cleanSiteId, cleanName, cleanLocation, cleanDescription);
 
             const siteDbId = Number(result.lastInsertRowid);
 
@@ -140,13 +171,13 @@ function getAllSites(req, res) {
         const sites = db.prepare(`
             SELECT
                 s.*,
-                d.id AS device_id,
-                d.device_id AS device_code,
-                d.is_active AS device_is_active,
-                d.last_seen_at
+                (SELECT COUNT(*) FROM devices d WHERE d.site_id = s.id) AS device_count,
+                (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.site_id = s.id) AS last_device_seen_at,
+                (SELECT d.id FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_id,
+                (SELECT d.device_id FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_code,
+                (SELECT d.is_active FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_is_active,
+                (SELECT d.last_seen_at FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS last_seen_at
             FROM sites s
-            LEFT JOIN devices d
-                ON d.site_id = s.id
             ORDER BY s.created_at DESC
         `).all();
 
@@ -181,13 +212,13 @@ function getSiteById(req, res) {
         const site = db.prepare(`
             SELECT
                 s.*,
-                d.id AS device_id,
-                d.device_id AS device_code,
-                d.is_active AS device_is_active,
-                d.last_seen_at
+                (SELECT COUNT(*) FROM devices d WHERE d.site_id = s.id) AS device_count,
+                (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.site_id = s.id) AS last_device_seen_at,
+                (SELECT d.id FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_id,
+                (SELECT d.device_id FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_code,
+                (SELECT d.is_active FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_is_active,
+                (SELECT d.last_seen_at FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS last_seen_at
             FROM sites s
-            LEFT JOIN devices d
-                ON d.site_id = s.id
             WHERE s.id = ?
         `).get(id);
 
@@ -225,9 +256,9 @@ function updateSite(req, res) {
             });
         }
 
-        const { name, location } = req.body;
+        const { name, location, description } = req.body || {};
 
-        if (name === undefined && location === undefined) {
+        if (name === undefined && location === undefined && description === undefined) {
             return res.status(400).json({
                 success: false,
                 message: "Provide name or location to update."
@@ -262,6 +293,17 @@ function updateSite(req, res) {
             });
         }
 
+        if (
+            description !== undefined &&
+            description !== null &&
+            (typeof description !== "string" || description.trim().length > 500)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Description must be a string of at most 500 characters."
+            });
+        }
+
         const existing = db.prepare(`
             SELECT id FROM sites WHERE id = ?
         `).get(id);
@@ -281,12 +323,18 @@ function updateSite(req, res) {
                     WHEN ? = 1 THEN ?
                     ELSE location
                 END,
+                description = CASE
+                    WHEN ? = 1 THEN ?
+                    ELSE description
+                END,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         `).run(
             name !== undefined ? name.trim() : null,
             location !== undefined ? 1 : 0,
             typeof location === "string" ? location.trim() : null,
+            description !== undefined ? 1 : 0,
+            typeof description === "string" ? description.trim() : null,
             id
         );
 
@@ -314,7 +362,7 @@ function updateSite(req, res) {
 function updateSiteStatus(req, res) {
     try {
         const id = getSiteId(req);
-        const { is_active } = req.body;
+        const { is_active } = req.body || {};
 
         if (!id) {
             return res.status(400).json({
@@ -331,7 +379,7 @@ function updateSiteStatus(req, res) {
         }
 
         const site = db.prepare(`
-            SELECT id FROM sites WHERE id = ?
+            SELECT id, is_active FROM sites WHERE id = ?
         `).get(id);
 
         if (!site) {
@@ -339,6 +387,18 @@ function updateSiteStatus(req, res) {
                 success: false,
                 message: "Site not found."
             });
+        }
+
+        if (site.is_active === 1 && !is_active) {
+            const activeSiteCount = db.prepare(`
+                SELECT COUNT(*) AS count FROM sites WHERE is_active = 1
+            `).get().count;
+            if (activeSiteCount <= 1) {
+                return res.status(409).json({
+                    success: false,
+                    message: "The last active site cannot be deactivated."
+                });
+            }
         }
 
         db.prepare(`

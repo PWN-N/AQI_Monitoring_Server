@@ -26,6 +26,21 @@ function authenticateUser(req, res, next) {
             }
         );
 
+        if (!Number.isFinite(decoded.exp)) {
+            res.clearCookie(COOKIE_NAME, {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === "production",
+                sameSite: "strict",
+                path: "/"
+            });
+            return res.status(401).json({
+                success: false,
+                message: "Session expiration is invalid. Please log in again."
+            });
+        }
+
+        req.authExpiresAt = decoded.exp * 1000;
+
         // Handle signed public viewer sessions
 if (
     decoded.sub === "public-viewer" &&

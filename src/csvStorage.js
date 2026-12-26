@@ -1,18 +1,16 @@
+
 const fs = require("fs");
 const path = require("path");
 
 const { stringify } = require("csv-stringify/sync");
 const { parse } = require("csv-parse/sync");
 
-const DATA_DIR = path.join(__dirname, "../data/readings");
-
-const LEGACY_CSV_FILE = path.join(
-    DATA_DIR,
-    "sensor_readings.csv"
-);
+const DATA_DIR = process.env.AQI_READINGS_DIR || path.join(__dirname, "../data/readings");
+const SITES_DIR = path.join(DATA_DIR, "sites");
+const LEGACY_BACKUP_DIR = path.join(DATA_DIR, "legacy-backup");
+const EXPORTS_DIR = path.join(DATA_DIR, "exports");
 
 const TIMEZONE = "Asia/Kolkata";
-
 const MAX_CSV_FILES = 100;
 const RETENTION_DAYS = 100;
 
@@ -28,12 +26,22 @@ const CSV_COLUMNS = [
     "received_at"
 ];
 
-// Get YYYY-MM-DD using Indian Standard Time.
+function validateSiteId(siteId) {
+    if (
+        typeof siteId !== "string" ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(siteId)
+    ) {
+        throw new Error("Invalid site_id.");
+    }
+
+    return siteId;
+}
+
 function getReadingDate(timestamp) {
     const date = new Date(timestamp);
 
     if (Number.isNaN(date.getTime())) {
-        throw new Error("Invalid reading timestamp");
+        throw new Error("Invalid reading timestamp.");
     }
 
     return new Intl.DateTimeFormat("en-CA", {
@@ -44,9 +52,11 @@ function getReadingDate(timestamp) {
     }).format(date);
 }
 
-// Validate date format and actual calendar date.
 function validateDate(date) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (
+        typeof date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    ) {
         throw new Error("Invalid date format. Expected YYYY-MM-DD.");
     }
 
@@ -62,16 +72,25 @@ function validateDate(date) {
     return date;
 }
 
-// Get daily CSV path.
-function getDailyCsvPath(date) {
-    validateDate(date);
-
-    return path.join(DATA_DIR, `${date}.csv`);
+function getSiteDirectory(siteId) {
+    return path.join(SITES_DIR, validateSiteId(siteId));
 }
 
-// Initialize a daily CSV.
-function initializeDailyCsv(date) {
-    const filePath = getDailyCsvPath(date);
+function getSiteDailyCsvPath(date, siteId) {
+    validateDate(date);
+
+    return path.join(
+        getSiteDirectory(siteId),
+        `${date}.csv`
+    );
+}
+
+function initializeSiteDailyCsv(date, siteId) {
+    const directory = getSiteDirectory(siteId);
+
+    fs.mkdirSync(directory, { recursive: true });
+
+    const filePath = getSiteDailyCsvPath(date, siteId);
 
     if (!fs.existsSync(filePath)) {
         fs.writeFileSync(
@@ -84,25 +103,20 @@ function initializeDailyCsv(date) {
     return filePath;
 }
 
-// Convert CSV values into correctly typed readings.
 function normalizeReading(record) {
     return {
         site_id: record.site_id,
         device_id: record.device_id,
         timestamp: record.timestamp,
-
         aqi: Number(record.aqi),
         pm25: Number(record.pm25),
         pm10: Number(record.pm10),
-
         temperature: Number(record.temperature),
         humidity: Number(record.humidity),
-
         received_at: record.received_at
     };
 }
 
-// Read and parse a CSV file.
 function readCsvFile(filePath) {
     if (!fs.existsSync(filePath)) {
         return [];
@@ -121,104 +135,193 @@ function readCsvFile(filePath) {
     });
 }
 
-// Migrate existing single CSV into daily files.
-function migrateLegacyCsv() {
-    if (!fs.existsSync(LEGACY_CSV_FILE)) {
-        return;
+function getSiteDirectories() {
+    if (!fs.existsSync(SITES_DIR)) {
+        return [];
     }
 
-    const records = readCsvFile(LEGACY_CSV_FILE);
-
-    for (const record of records) {
-        if (!record.timestamp) continue;
-
-        const date = getReadingDate(record.timestamp);
-        const filePath = initializeDailyCsv(date);
-
-        const row = CSV_COLUMNS.map(
-            column => record[column] ?? ""
-        );
-
-        fs.appendFileSync(
-            filePath,
-            stringify([row]),
-            "utf8"
-        );
-    }
-
-    fs.unlinkSync(LEGACY_CSV_FILE);
-
-    console.log("Legacy CSV migrated into daily files.");
+    return fs.readdirSync(SITES_DIR, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .filter(siteId => {
+            try {
+                validateSiteId(siteId);
+                return true;
+            } catch {
+                return false;
+            }
+        });
 }
 
-// Get daily CSV files.
-function getDailyCsvFiles() {
-    return fs.readdirSync(DATA_DIR)
+function getSiteCsvFiles(siteId) {
+    const directory = getSiteDirectory(siteId);
+
+    if (!fs.existsSync(directory)) {
+        return [];
+    }
+
+    return fs.readdirSync(directory)
         .filter(file => /^\d{4}-\d{2}-\d{2}\.csv$/.test(file))
         .map(file => ({
             name: file,
-            date: file.replace(".csv", ""),
-            path: path.join(DATA_DIR, file)
+            date: file.slice(0, -4),
+            site_id: siteId,
+            path: path.join(directory, file)
         }))
         .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-// Enforce both retention limits.
-function enforceRetention() {
-    const files = getDailyCsvFiles();
+function getAllSiteCsvFiles() {
+    return getSiteDirectories()
+        .flatMap(siteId => getSiteCsvFiles(siteId));
+}
+
+// A stable representation prevents duplicate migration rows
+// if migration is interrupted and run again.
+function getRecordSignature(record) {
+    return CSV_COLUMNS.map(column => record[column] ?? "").join("|");
+}
+
+function migrateLegacyDailyCsvFiles() {
+    const legacyFiles = fs.readdirSync(DATA_DIR)
+        .filter(file => /^\d{4}-\d{2}-\d{2}\.csv$/.test(file));
+
+    for (const file of legacyFiles) {
+        const sourcePath = path.join(DATA_DIR, file);
+        const records = readCsvFile(sourcePath);
+
+        const recordsBySite = new Map();
+
+        for (const record of records) {
+            const siteId = /^[A-Za-z0-9_-]{1,100}$/.test(record.site_id || "")
+                ? record.site_id
+                : "UNASSIGNED";
+
+            if (!recordsBySite.has(siteId)) {
+                recordsBySite.set(siteId, []);
+            }
+
+            recordsBySite.get(siteId).push(record);
+        }
+
+        for (const [siteId, siteRecords] of recordsBySite.entries()) {
+            const date = validateDate(file.slice(0, -4));
+            const destinationPath = initializeSiteDailyCsv(date, siteId);
+
+            const existingRecords = readCsvFile(destinationPath);
+            const signatures = new Set(
+                existingRecords.map(getRecordSignature)
+            );
+
+            const newRows = [];
+
+            for (const record of siteRecords) {
+                const normalized = CSV_COLUMNS.reduce((result, column) => {
+                    result[column] = record[column] ?? "";
+                    return result;
+                }, {});
+
+                const signature = getRecordSignature(normalized);
+
+                if (signatures.has(signature)) {
+                    continue;
+                }
+
+                signatures.add(signature);
+                newRows.push(CSV_COLUMNS.map(column => normalized[column]));
+            }
+
+            if (newRows.length > 0) {
+                fs.appendFileSync(
+                    destinationPath,
+                    stringify(newRows),
+                    "utf8"
+                );
+            }
+        }
+
+        // Keep the original CSV as a backup after successful migration.
+        const backupPath = path.join(LEGACY_BACKUP_DIR, file);
+
+        if (fs.existsSync(backupPath)) {
+            throw new Error(
+                `Legacy backup already exists: ${backupPath}. Migration stopped to prevent overwriting it.`
+            );
+        }
+
+        fs.renameSync(sourcePath, backupPath);
+
+        console.log("Legacy CSV migrated:", file);
+    }
+}
+
+function enforceSiteRetention(siteId) {
+    const files = getSiteCsvFiles(siteId);
 
     const today = getReadingDate(new Date());
+    const cutoff = new Date(`${today}T00:00:00Z`);
 
-    const todayDate = new Date(`${today}T00:00:00Z`);
-
-    todayDate.setUTCDate(
-        todayDate.getUTCDate() - (RETENTION_DAYS - 1)
+    cutoff.setUTCDate(
+        cutoff.getUTCDate() - (RETENTION_DAYS - 1)
     );
 
-    const cutoffDate = todayDate.toISOString().slice(0, 10);
+    const cutoffDate = cutoff.toISOString().slice(0, 10);
 
-    // Remove files outside the 100-day window.
     for (const file of files) {
         if (file.date < cutoffDate) {
             fs.unlinkSync(file.path);
-
-            console.log("Expired CSV deleted:", file.name);
+            console.log("Expired site CSV deleted:", siteId, file.name);
         }
     }
 
-    // Enforce maximum file count.
-    const remainingFiles = getDailyCsvFiles();
+    const remainingFiles = getSiteCsvFiles(siteId);
 
     while (remainingFiles.length > MAX_CSV_FILES) {
         const oldest = remainingFiles.shift();
 
         fs.unlinkSync(oldest.path);
 
-        console.log("Oldest CSV deleted:", oldest.name);
+        console.log("Oldest site CSV deleted:", siteId, oldest.name);
     }
 }
 
-// Initialize CSV storage.
-function initializeCsvStorage() {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-
-    migrateLegacyCsv();
-
-    enforceRetention();
+function enforceRetention() {
+    for (const siteId of getSiteDirectories()) {
+        enforceSiteRetention(siteId);
+    }
 }
 
-// Save a sensor reading.
+function initializeCsvStorage() {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(SITES_DIR, { recursive: true });
+    fs.mkdirSync(LEGACY_BACKUP_DIR, { recursive: true });
+    fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+
+    migrateLegacyDailyCsvFiles();
+    enforceRetention();
+
+    console.log("Multi-site CSV storage initialized.");
+}
+
 function saveReading(reading) {
-    if (!reading.timestamp) {
-        throw new Error("Reading timestamp is required");
+    if (!reading || typeof reading !== "object") {
+        throw new Error("A valid reading object is required.");
+    }
+
+    const siteId = validateSiteId(reading.site_id);
+
+    if (
+        typeof reading.device_id !== "string" ||
+        !reading.device_id.trim()
+    ) {
+        throw new Error("A valid device_id is required.");
     }
 
     const date = getReadingDate(reading.timestamp);
-
-    const filePath = initializeDailyCsv(date);
+    const filePath = initializeSiteDailyCsv(date, siteId);
 
     const row = [
-        reading.site_id,
+        siteId,
         reading.device_id,
         reading.timestamp,
         reading.aqi,
@@ -235,36 +338,82 @@ function saveReading(reading) {
         "utf8"
     );
 
-    enforceRetention();
+    enforceSiteRetention(siteId);
 
     return {
         success: true,
         file: filePath,
-        date
+        date,
+        site_id: siteId
     };
 }
 
-// Get readings for a selected date.
-function getDailyReadings(date) {
-    const filePath = getDailyCsvPath(date);
-
-    const records = readCsvFile(filePath);
-
-    return records.map(normalizeReading);
-}
-
-// Get available report dates.
-function getAvailableReportDates() {
-    return getDailyCsvFiles().map(file => file.date);
-}
-
-// Get all daily readings for CIDCO submission.
-function getDailyReadingsForSubmission(date) {
+// Retrieve readings across all sites, or for one specified site.
+function getDailyReadings(date, siteId = null) {
     const validatedDate = validateDate(date);
 
-    const readings = getDailyReadings(validatedDate);
+    const siteIds = siteId
+        ? [validateSiteId(siteId)]
+        : getSiteDirectories();
 
-    return readings.map(reading => ({
+    const readings = [];
+
+    for (const currentSiteId of siteIds) {
+        const filePath = getSiteDailyCsvPath(
+            validatedDate,
+            currentSiteId
+        );
+
+        const records = readCsvFile(filePath);
+
+        readings.push(
+            ...records.map(normalizeReading)
+        );
+    }
+
+    return readings.sort((a, b) =>
+        a.timestamp.localeCompare(b.timestamp)
+    );
+}
+
+function getAvailableReportDates(siteId = null) {
+    const files = siteId
+        ? getSiteCsvFiles(validateSiteId(siteId))
+        : getAllSiteCsvFiles();
+
+    return [...new Set(files.map(file => file.date))]
+        .sort((a, b) => a.localeCompare(b));
+}
+
+// Generate a combined or site-specific CSV export.
+function getDailyCsvPath(date, siteId = null) {
+    const validatedDate = validateDate(date);
+
+    const readings = getDailyReadings(validatedDate, siteId);
+
+    const exportName = siteId
+        ? `${validatedDate}-${validateSiteId(siteId)}.csv`
+        : `${validatedDate}-all-sites.csv`;
+
+    const exportPath = path.join(EXPORTS_DIR, exportName);
+
+    const rows = readings.map(reading =>
+        CSV_COLUMNS.map(column => reading[column] ?? "")
+    );
+
+    fs.writeFileSync(
+        exportPath,
+        stringify([CSV_COLUMNS, ...rows]),
+        "utf8"
+    );
+
+    return exportPath;
+}
+
+// Keep the existing CIDCO service interface compatible.
+// Optional siteId allows site-specific submissions.
+function getDailyReadingsForSubmission(date, siteId = null) {
+    return getDailyReadings(date, siteId).map(reading => ({
         site_id: reading.site_id,
         device_id: reading.device_id,
         timestamp: reading.timestamp,

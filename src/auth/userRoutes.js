@@ -8,6 +8,7 @@ const {
     updateUserStatus,
     deleteUser
 } = require("./userController");
+const { getDeviceAssignment, setDeviceAssignment, removeDeviceAssignment } = require("./assignmentController");
 
 const {
     authenticateUser,
@@ -20,6 +21,9 @@ router.use(authorizeRoles("admin"));
 
 router.post("/", createUser);
 router.get("/", getAllUsers);
+router.get("/:id/device-assignment", getDeviceAssignment);
+router.post("/:id/device-assignment", setDeviceAssignment);
+router.delete("/:id/device-assignment", removeDeviceAssignment);
 router.patch("/:id/role", updateUserRole);
 router.patch("/:id/status", updateUserStatus);
 router.delete("/:id", deleteUser);

@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { randomUUID, createHash } = require("crypto");
 
-const QUEUE_DIR = path.join(__dirname, "../data");
+const QUEUE_DIR = process.env.AQI_DATA_DIR || path.join(__dirname, "../data");
 const QUEUE_FILE = path.join(QUEUE_DIR, "submission_queue.json");
 
 // Initialize queue storage

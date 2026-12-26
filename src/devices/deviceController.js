@@ -1,19 +1,5 @@
 
-const crypto = require("crypto");
 const db = require("../auth/database");
-
-// Generate a secure, unique API key.
-// Only the hash will be stored in SQLite.
-function generateDeviceApiKey() {
-    return `aqi_dev_${crypto.randomBytes(32).toString("hex")}`;
-}
-
-function hashApiKey(apiKey) {
-    return crypto
-        .createHash("sha256")
-        .update(apiKey)
-        .digest("hex");
-}
 
 function getNumericId(value) {
     const id = Number(value);
@@ -65,19 +51,6 @@ function registerDevice(req, res) {
             });
         }
 
-        const existingDevice = db.prepare(`
-            SELECT id
-            FROM devices
-            WHERE site_id = ?
-        `).get(siteDbId);
-
-        if (existingDevice) {
-            return res.status(409).json({
-                success: false,
-                message: "This site already has a registered device."
-            });
-        }
-
         const duplicateDevice = db.prepare(`
             SELECT id
             FROM devices
@@ -91,17 +64,14 @@ function registerDevice(req, res) {
             });
         }
 
-        const apiKey = generateDeviceApiKey();
-        const apiKeyHash = hashApiKey(apiKey);
-
         const result = db.prepare(`
             INSERT INTO devices (
                 device_id,
                 site_id,
                 api_key_hash
             )
-            VALUES (?, ?, ?)
-        `).run(cleanDeviceId, siteDbId, apiKeyHash);
+            VALUES (?, ?, '')
+        `).run(cleanDeviceId, siteDbId);
 
         return res.status(201).json({
             success: true,
@@ -111,10 +81,6 @@ function registerDevice(req, res) {
                 device_id: cleanDeviceId,
                 site_id: site.site_id,
                 is_active: true
-            },
-            credentials: {
-                api_key: apiKey,
-                warning: "Copy this API key now. It will not be displayed again."
             }
         });
 
@@ -122,7 +88,7 @@ function registerDevice(req, res) {
         if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
             return res.status(409).json({
                 success: false,
-                message: "Device ID or site already has a registered device."
+                message: "This device ID is already registered."
             });
         }
 
@@ -251,6 +217,5 @@ function updateDeviceStatus(req, res) {
 module.exports = {
     registerDevice,
     getDevicesBySite,
-    updateDeviceStatus,
-    hashApiKey
+    updateDeviceStatus
 };

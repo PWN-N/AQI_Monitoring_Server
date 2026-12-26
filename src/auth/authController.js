@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const db = require("./database");
+const { getUserScope } = require("./accessControl");
 
 // Cookie configuration
 const COOKIE_NAME = "aqi_token";
@@ -178,9 +179,15 @@ function getCurrentUser(req, res) {
         });
     }
 
+    const scope = getUserScope(req.user);
     return res.status(200).json({
         success: true,
-        user: req.user
+        user: {
+            ...req.user,
+            site_id: scope.assignment?.site_id || (scope.siteIds?.length === 1 ? scope.siteIds[0] : null),
+            site_name: scope.assignment?.site_name || null,
+            site_ids: scope.siteIds || []
+        }
     });
 }
 

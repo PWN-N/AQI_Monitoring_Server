@@ -16,6 +16,7 @@ const rateLimit = require("express-rate-limit");
 const authRoutes = require("./auth/authRoutes");
 const userRoutes = require("./auth/userRoutes");
 const siteRoutes = require("./sites/siteRoutes");
+const deviceRoutes = require("./devices/deviceRoutes");
 
 const {
     authenticateUser,
@@ -60,6 +61,7 @@ const {
 } = require("./deduplication");
 
 const { validateSensorData } = require("./validation");
+const { requireScopedAccess } = require("./auth/accessControl");
 
 // ======================================
 // EXPRESS CONFIGURATION
@@ -76,24 +78,6 @@ app.use(express.json({
 }));
 
 app.use(cookieParser());
-
-// ======================================
-// DATABASE INITIALIZATION
-// ======================================
-
-initializeCsvStorage();
-initializeDeduplication();
-initializeQueue();
-initializeSubmissionStatus();
-recoverInterruptedSubmissions();
-
-const DATA_DIR = path.join(__dirname, "..", "data");
-
-const READINGS_DIR = path.join(DATA_DIR, "readings");
-const LOGS_DIR = path.join(DATA_DIR, "logs");
-
-fs.mkdirSync(READINGS_DIR, { recursive: true });
-fs.mkdirSync(LOGS_DIR, { recursive: true });
 
 // ======================================
 // AUTHENTICATION CONFIGURATION
@@ -202,6 +186,7 @@ app.use("/api/auth/viewer", loginLimiter);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/sites", siteRoutes);
+app.use("/api/devices", deviceRoutes);
 
 // ======================================
 // USER MANAGEMENT ROUTES
@@ -254,11 +239,11 @@ app.get("/health", (req, res) => {
 // SENSOR READING TEST
 // ======================================
 
-// Admin and operator only.
+// Admin only.
 
 app.post(
     "/api/readings/test",
-    authorizeRoles("admin", "operator"),
+    authorizeRoles("admin"),
     (req, res) => {
 
         const result = validateSensorData(req.body);
@@ -275,7 +260,7 @@ app.post(
 
             const storageResult = saveReading(req.body);
 
-            console.log("Sensor reading saved to CSV:", req.body);
+            console.log("Sensor reading saved to CSV:", { site_id: req.body.site_id, device_id: req.body.device_id });
 
             return res.status(201).json({
                 success: true,
@@ -305,7 +290,7 @@ app.post(
 
 // Admin, operator and viewer.
 
-app.get("/api/queue/stats", (req, res) => {
+app.get("/api/queue/stats", authorizeRoles("admin"), (req, res) => {
 
     try {
 
@@ -335,11 +320,15 @@ app.get("/api/queue/stats", (req, res) => {
 
 // Admin, operator and viewer.
 
-app.get("/api/reports/dates", (req, res) => {
+app.get("/api/reports/dates", requireScopedAccess(), (req, res) => {
 
     try {
 
-        const dates = getAvailableReportDates();
+        const dates = req.user.role === "admin"
+            ? getAvailableReportDates(req.access.requestedSiteId)
+            : (req.access.requestedSiteId
+                ? getAvailableReportDates(req.access.requestedSiteId)
+                : req.access.siteIds.flatMap(siteId => getAvailableReportDates(siteId)).filter((date, index, all) => all.indexOf(date) === index).sort());
 
         res.json({
             success: true,
@@ -365,7 +354,7 @@ app.get("/api/reports/dates", (req, res) => {
 
 // Admin, operator and viewer.
 
-app.get("/api/readings/daily", (req, res) => {
+app.get("/api/readings/daily", requireScopedAccess(), (req, res) => {
 
     try {
 
@@ -378,13 +367,20 @@ app.get("/api/readings/daily", (req, res) => {
             });
         }
 
-        const readings = getDailyReadings(date);
+        const siteId = req.access.requestedSiteId;
+        if (req.user.role === "viewer" && req.access.siteIds.length > 1 && !req.query.site_id) {
+            return res.status(400).json({ success: false, message: "Select an authorized site_id." });
+        }
+        const readings = siteId ? getDailyReadings(date, siteId) : getDailyReadings(date);
+        const scopedReadings = req.user.role === "operator"
+            ? readings.filter(reading => req.access.deviceIds.includes(reading.device_id))
+            : readings;
 
         res.json({
             success: true,
             date,
-            totalReadings: readings.length,
-            readings
+            totalReadings: scopedReadings.length,
+            readings: scopedReadings
         });
 
     } catch (error) {
@@ -408,12 +404,11 @@ app.get("/api/readings/daily", (req, res) => {
 
 app.get(
     "/api/readings/export",
-    authorizeRoles("admin", "operator"),
+    requireScopedAccess({ allowViewer: false }),
     (req, res) => {
-
         try {
-
             const { date } = req.query;
+            const site_id = req.access.requestedSiteId;
 
             if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
                 return res.status(400).json({
@@ -422,7 +417,7 @@ app.get(
                 });
             }
 
-            const filePath = getDailyCsvPath(date);
+            const filePath = getDailyCsvPath(date, site_id || null);
 
             if (!fs.existsSync(filePath)) {
                 return res.status(404).json({
@@ -431,19 +426,20 @@ app.get(
                 });
             }
 
-            res.download(filePath, `${date}.csv`);
+            const filename = site_id
+                ? `${date}-${site_id}.csv`
+                : `${date}-all-sites.csv`;
+
+            res.download(filePath, filename);
 
         } catch (error) {
-
             console.error("CSV export error:", error.message);
 
             res.status(500).json({
                 success: false,
                 message: "Unable to export CSV report."
             });
-
         }
-
     }
 );
 
@@ -455,12 +451,13 @@ app.get(
 
 app.post(
     "/api/cidco/submit",
-    authorizeRoles("admin", "operator"),
+    requireScopedAccess({ allowViewer: false }),
     async (req, res) => {
 
         try {
 
             const { date } = req.body;
+            const siteId = req.access.requestedSiteId;
 
             if (!date) {
                 return res.status(400).json({
@@ -469,7 +466,7 @@ app.post(
                 });
             }
 
-            const result = await submitDailyCsv(date);
+            const result = await submitDailyCsv(date, siteId);
 
             res.status(result.success ? 200 : 400).json(result);
 
@@ -493,7 +490,7 @@ app.post(
 
 // Admin, operator and viewer.
 
-app.get("/api/cidco/stats", (req, res) => {
+app.get("/api/cidco/stats", requireScopedAccess(), (req, res) => {
 
     try {
 
@@ -506,7 +503,9 @@ app.get("/api/cidco/stats", (req, res) => {
             });
         }
 
-        const stats = getDailySubmissionStats(date);
+        const scope = req.access;
+        const siteFilter = req.user.role === "admin" ? scope.requestedSiteId : (req.query.site_id ? scope.requestedSiteId : scope.siteIds);
+        const stats = getDailySubmissionStats(date, siteFilter);
 
         res.json({
             success: true,
@@ -533,7 +532,7 @@ app.get("/api/cidco/stats", (req, res) => {
 
 // Admin, operator and viewer.
 
-app.get("/api/cidco/status", (req, res) => {
+app.get("/api/cidco/status", requireScopedAccess(), (req, res) => {
 
     try {
 
@@ -546,6 +545,24 @@ app.get("/api/cidco/status", (req, res) => {
                 record => record.date === date
             );
         }
+
+        if (req.user.role !== "admin") {
+            records = records.filter(record => (req.query.site_id ? [req.access.requestedSiteId] : req.access.siteIds).includes(record.siteId));
+        } else if (req.access.requestedSiteId) {
+            records = records.filter(record => record.siteId === req.access.requestedSiteId);
+        }
+
+        records = records.map(record => ({
+            date: record.date,
+            siteId: record.siteId,
+            deviceId: record.deviceId,
+            timestamp: record.timestamp,
+            status: record.status,
+            attempts: record.attempts,
+            submittedAt: record.submittedAt,
+            updatedAt: record.updatedAt,
+            lastErrorStatus: record.lastErrorStatus
+        }));
 
         res.json({
             success: true,
@@ -572,17 +589,34 @@ app.get("/api/cidco/status", (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
+if (require.main === module) {
+    const DATA_DIR = process.env.AQI_DATA_DIR || path.join(__dirname, "..", "data");
+    const READINGS_DIR = process.env.AQI_READINGS_DIR || path.join(DATA_DIR, "readings");
+    const LOGS_DIR = path.join(DATA_DIR, "logs");
 
-    console.log(`Server running at http://localhost:${PORT}`);
+    initializeCsvStorage();
+    initializeDeduplication();
+    initializeQueue();
+    initializeSubmissionStatus();
+    recoverInterruptedSubmissions();
 
-    console.log("Authentication enabled.");
-    console.log("User management routes enabled.");
-    console.log("Role-based access control enabled.");
-    console.log("Live sensor reading stream enabled.");
+    fs.mkdirSync(READINGS_DIR, { recursive: true });
+    fs.mkdirSync(LOGS_DIR, { recursive: true });
 
-    startMqttClient();
+    app.listen(PORT, () => {
 
-    startCidcoScheduler();
+        console.log(`Server running at http://localhost:${PORT}`);
 
-});
+        console.log("Authentication enabled.");
+        console.log("User management routes enabled.");
+        console.log("Role-based access control enabled.");
+        console.log("Live sensor reading stream enabled.");
+
+        startMqttClient();
+
+        startCidcoScheduler();
+
+    });
+}
+
+module.exports = app;

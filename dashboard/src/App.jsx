@@ -1,7 +1,8 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Login from "./Login";
 import UserManagement from "./userManagement";
+import SiteManagement from "./siteManagement";
 import CustomSelect from "./CustomSelect";
 import "./App.css";
 
@@ -98,6 +99,11 @@ function Icon({ name, size = 18 }) {
 
 function Dashboard({ user, onLogout }) {
   const [activePage, setActivePage] = useState("reports");
+  const [viewSiteId, setViewSiteId] = useState(user.role === "admin" ? "ALL" : user.site_id || user.site_ids?.[0] || "");
+  const siteContextRef = useRef(viewSiteId);
+  const [sites, setSites] = useState([]);
+  const [sitesLoading, setSitesLoading] = useState(user.role === "admin");
+  const [sitesError, setSitesError] = useState("");
 
   const [dates, setDates] = useState([]);
   const [selectedDate, setSelectedDate] = useState("");
@@ -131,9 +137,74 @@ function Dashboard({ user, onLogout }) {
   const canExportCSV =
     user.role === "admin" || user.role === "operator";
 
-  async function fetchDates() {
+  const selectedSite = sites.find((site) => site.site_id === viewSiteId);
+  const activeSites = sites.filter((site) => site.is_active);
+
+  const refreshSites = useCallback(async () => {
     try {
-      const response = await fetch("/api/reports/dates", {
+      setSitesLoading(true);
+      setSitesError("");
+      const response = await fetch("/api/sites", { credentials: "same-origin" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Could not retrieve sites.");
+      setSites(data.sites || []);
+      return data.sites || [];
+    } catch (err) {
+      setSitesError(err.message);
+      throw err;
+    } finally {
+      setSitesLoading(false);
+    }
+  }, []);
+
+  const switchSite = useCallback((siteId) => {
+    if (siteId === viewSiteId) return;
+    siteContextRef.current = siteId;
+    setViewSiteId(siteId);
+    setDates([]);
+    setSelectedDate("");
+    setReadings([]);
+    setSubmissionRecords([]);
+    setSubmissionStats({ submitted: 0, failed: 0, processing: 0, unknown: 0 });
+    setSearch("");
+    setError("");
+    setSubmissionError("");
+    setSubmissionMessage("");
+    setLoading(true);
+    setStatusLoading(true);
+  }, [viewSiteId]);
+
+  const handleSiteCreated = useCallback(async (site) => {
+    await refreshSites();
+    switchSite(site.site_id);
+  }, [refreshSites, switchSite]);
+
+  const handleSiteStatusChanged = useCallback(async (site, isActive) => {
+    const updatedSites = await refreshSites();
+    if (!isActive && site.site_id === siteContextRef.current) {
+      const nextSite = updatedSites.find((candidate) => candidate.is_active);
+      switchSite(nextSite?.site_id || "NONE");
+    }
+  }, [refreshSites, switchSite]);
+
+  useEffect(() => {
+    if (user.role === "admin") void Promise.resolve().then(() => refreshSites()).catch(() => {});
+  }, [refreshSites, user.role]);
+
+  const fetchDates = useCallback(async () => {
+    const requestedSite = viewSiteId;
+    if (requestedSite === "NONE") {
+      setDates([]);
+      setSelectedDate("");
+      setReadings([]);
+      setSubmissionRecords([]);
+      setLoading(false);
+      setStatusLoading(false);
+      return;
+    }
+    try {
+      const siteQuery = requestedSite && requestedSite !== "ALL" ? `?site_id=${encodeURIComponent(requestedSite)}` : "";
+      const response = await fetch(`/api/reports/dates${siteQuery}`, {
         credentials: "same-origin",
       });
 
@@ -142,9 +213,17 @@ function Dashboard({ user, onLogout }) {
       }
 
       const data = await response.json();
+      if (siteContextRef.current !== requestedSite) return;
       const availableDates = data.dates || [];
 
       setDates(availableDates);
+      if (availableDates.length === 0) {
+        setReadings([]);
+        setSubmissionRecords([]);
+        setSubmissionStats({ submitted: 0, failed: 0, processing: 0, unknown: 0 });
+        setLoading(false);
+        setStatusLoading(false);
+      }
 
       setSelectedDate((current) => {
         if (current && availableDates.includes(current)) {
@@ -156,12 +235,20 @@ function Dashboard({ user, onLogout }) {
 
       setError("");
     } catch (err) {
-      setError(err.message);
+      if (siteContextRef.current === requestedSite) {
+        setDates([]);
+        setReadings([]);
+        setSubmissionRecords([]);
+        setError(err.message);
+        setLoading(false);
+        setStatusLoading(false);
+      }
     }
-  }
+  }, [viewSiteId]);
 
-  async function fetchReadings(date, { silent = false } = {}) {
+  const fetchReadings = useCallback(async (date, { silent = false } = {}) => {
     if (!date) return;
+    const requestedSite = viewSiteId;
 
     try {
       // Silent background updates keep the existing table visible.
@@ -169,7 +256,7 @@ function Dashboard({ user, onLogout }) {
       if (!silent) setError("");
 
       const response = await fetch(
-        `/api/readings/daily?date=${encodeURIComponent(date)}`,
+        `/api/readings/daily?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "ALL" && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`,
         { credentials: "same-origin" }
       );
 
@@ -178,10 +265,12 @@ function Dashboard({ user, onLogout }) {
       }
 
       const data = await response.json();
+      if (siteContextRef.current !== requestedSite) return;
       setReadings(data.readings || []);
 
       if (silent) setError("");
     } catch (err) {
+      if (siteContextRef.current !== requestedSite) return;
       // Preserve existing readings if a background request fails.
       if (!silent) {
         setReadings([]);
@@ -190,22 +279,23 @@ function Dashboard({ user, onLogout }) {
         console.error("Background readings update failed:", err);
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && siteContextRef.current === requestedSite) setLoading(false);
     }
-  }
+  }, [viewSiteId]);
 
-  async function fetchSubmissionStatus(date) {
+  const fetchSubmissionStatus = useCallback(async (date) => {
     if (!date) return;
+    const requestedSite = viewSiteId;
 
     try {
       setStatusLoading(true);
       setSubmissionError("");
 
       const [statsResponse, statusResponse] = await Promise.all([
-        fetch(`/api/cidco/stats?date=${encodeURIComponent(date)}`, {
+        fetch(`/api/cidco/stats?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "ALL" && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`, {
           credentials: "same-origin",
         }),
-        fetch(`/api/cidco/status?date=${encodeURIComponent(date)}`, {
+        fetch(`/api/cidco/status?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "ALL" && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`, {
           credentials: "same-origin",
         }),
       ]);
@@ -216,17 +306,22 @@ function Dashboard({ user, onLogout }) {
 
       const statsData = await statsResponse.json();
       const statusData = await statusResponse.json();
+      if (siteContextRef.current !== requestedSite) return;
 
       setSubmissionStats(statsData.stats || {});
       setSubmissionRecords(statusData.records || []);
     } catch (err) {
-      setSubmissionError(err.message);
+      if (siteContextRef.current === requestedSite) {
+        setSubmissionStats({ submitted: 0, failed: 0, processing: 0, unknown: 0 });
+        setSubmissionRecords([]);
+        setSubmissionError(err.message);
+      }
     } finally {
-      setStatusLoading(false);
+      if (siteContextRef.current === requestedSite) setStatusLoading(false);
     }
-  }
+  }, [viewSiteId]);
 
-  async function refreshDashboard() {
+  const refreshDashboard = useCallback(async () => {
     setLoading(true);
     setStatusLoading(true);
 
@@ -238,15 +333,18 @@ function Dashboard({ user, onLogout }) {
         fetchSubmissionStatus(selectedDate),
       ]);
     }
-  }
+  }, [fetchDates, fetchReadings, fetchSubmissionStatus, selectedDate]);
 
   async function handleManualSubmission() {
     if (!selectedDate || submissionLoading || !canManageSubmissions) {
       return;
     }
 
+    const targetLabel = user.role === "admin" && selectedSite
+      ? `${selectedSite.name} (${selectedSite.site_id})`
+      : viewSiteId === "ALL" ? "all sites" : user.site_name || "your assigned site";
     const confirmed = window.confirm(
-      `Submit all eligible readings for ${formatDate(selectedDate)} to CIDCO?`
+      `Submit all eligible readings for ${formatDate(selectedDate)} from ${targetLabel} to CIDCO?`
     );
 
     if (!confirmed) return;
@@ -264,6 +362,7 @@ function Dashboard({ user, onLogout }) {
         },
         body: JSON.stringify({
           date: selectedDate,
+          ...(user.role === "admin" && viewSiteId !== "ALL" && viewSiteId !== "NONE" ? { site_id: viewSiteId } : {}),
         }),
       });
 
@@ -288,7 +387,7 @@ function Dashboard({ user, onLogout }) {
   // Initial report dates.
   useEffect(() => {
     void Promise.resolve().then(() => fetchDates());
-  }, []);
+  }, [fetchDates]);
 
   // Fetch readings and CIDCO status when selected date changes.
   useEffect(() => {
@@ -298,7 +397,7 @@ function Dashboard({ user, onLogout }) {
       fetchReadings(selectedDate);
       fetchSubmissionStatus(selectedDate);
     });
-  }, [selectedDate]);
+  }, [fetchReadings, fetchSubmissionStatus, selectedDate]);
 
   // ======================================
   // LIVE SENSOR UPDATES USING SSE
@@ -347,7 +446,7 @@ function Dashboard({ user, onLogout }) {
       eventSource.close();
       console.log("Live sensor stream closed.");
     };
-  }, [selectedDate]);
+  }, [fetchDates, fetchReadings, selectedDate]);
 
   const filteredReadings = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -389,7 +488,7 @@ function Dashboard({ user, onLogout }) {
     if (!selectedDate || !canExportCSV) return;
 
     window.location.href =
-      `/api/readings/export?date=${encodeURIComponent(selectedDate)}`;
+      `/api/readings/export?date=${encodeURIComponent(selectedDate)}${viewSiteId !== "ALL" && viewSiteId !== "NONE" ? `&site_id=${encodeURIComponent(viewSiteId)}` : ""}`;
   }
 
   function formatDate(date) {
@@ -488,6 +587,17 @@ function Dashboard({ user, onLogout }) {
           {user.role === "admin" && (
             <button
               type="button"
+              className={`nav-link ${activePage === "sites" ? "active" : ""}`}
+              onClick={() => setActivePage("sites")}
+            >
+              <Icon name="grid" />
+              <span>Site management</span>
+            </button>
+          )}
+
+          {user.role === "admin" && (
+            <button
+              type="button"
               className={`nav-link ${
                 activePage === "users" ? "active" : ""
               }`}
@@ -504,8 +614,8 @@ function Dashboard({ user, onLogout }) {
             <span className="connection-dot" />
 
             <div>
-              <strong>Monitoring site</strong>
-              <span>SITE001</span>
+              <strong>{user.role === "admin" ? (selectedSite?.name || (viewSiteId === "NONE" ? "No active sites" : "All monitoring sites")) : user.site_name || "Monitoring site"}</strong>
+              <span>{user.role === "admin" ? (selectedSite?.site_id || (viewSiteId === "ALL" ? "Global overview" : "No active site selected")) : user.site_id || "No site assigned"}</span>
             </div>
           </div>
 
@@ -525,13 +635,25 @@ function Dashboard({ user, onLogout }) {
             <span className="topbar-current">
               {activePage === "users"
                 ? "User management"
-                : activePage === "cidco"
-                  ? "CIDCO submissions"
-                  : "Daily reports"}
+                : activePage === "sites"
+                  ? "Site management"
+                  : activePage === "cidco"
+                    ? "CIDCO submissions"
+                    : "Daily reports"}
             </span>
           </div>
 
           <div className="topbar-actions">
+            {user.role === "admin" && (
+              <div className="site-switcher">
+                <label htmlFor="admin-site-switcher">VIEWING SITE</label>
+                <select id="admin-site-switcher" value={viewSiteId} onChange={(event) => switchSite(event.target.value)} disabled={sitesLoading}>
+                  <option value="ALL">All Sites · Global overview</option>
+                  {activeSites.map((site) => <option key={site.id} value={site.site_id}>{site.name} · {site.site_id}</option>)}
+                  {viewSiteId === "NONE" && <option value="NONE">No active sites</option>}
+                </select>
+              </div>
+            )}
             <div className="topbar-menu">
               <button
                 className="icon-button"
@@ -601,7 +723,18 @@ function Dashboard({ user, onLogout }) {
           </div>
         </header>
 
-        {activePage === "users" && user.role === "admin" ? (
+        {activePage === "sites" && user.role === "admin" ? (
+          <SiteManagement
+            sites={sites}
+            loading={sitesLoading}
+            error={sitesError}
+            onRefresh={refreshSites}
+            onCreated={handleSiteCreated}
+            onStatusChanged={handleSiteStatusChanged}
+            selectedSiteId={viewSiteId}
+            onSelectSite={(siteId) => { switchSite(siteId); setActivePage("reports"); }}
+          />
+        ) : activePage === "users" && user.role === "admin" ? (
           <UserManagement currentUser={user} />
         ) : activePage === "cidco" ? (
           <div className="page-content">
@@ -640,7 +773,19 @@ function Dashboard({ user, onLogout }) {
                 </button>
               </div>
 
+              <div className="selected-site-banner" role="status">
+                {viewSiteId === "ALL" ? "Global overview · all sites" : selectedSite ? `${selectedSite.name} · ${selectedSite.site_id}` : user.site_name || user.site_id || "Selected site"}
+              </div>
+
               <div className="table-toolbar">
+                {user.role === "viewer" && user.site_ids?.length > 1 && (
+                  <div className="date-control">
+                    <label htmlFor="viewer-site">SITE</label>
+                    <select id="viewer-site" value={viewSiteId} onChange={(event) => switchSite(event.target.value)}>
+                      {user.site_ids.map((siteId) => <option key={siteId} value={siteId}>{siteId}</option>)}
+                    </select>
+                  </div>
+                )}
                 <div className="date-control">
                   <label htmlFor="cidco-report-date">REPORT DATE</label>
 
@@ -864,6 +1009,10 @@ function Dashboard({ user, onLogout }) {
                     Export CSV
                   </button>
                 )}
+              </div>
+
+              <div className="selected-site-banner" role="status">
+                {viewSiteId === "ALL" ? "Global overview · all sites" : selectedSite ? `${selectedSite.name} · ${selectedSite.site_id}` : viewSiteId === "NONE" ? "No active site is available" : user.site_name || user.site_id || "Selected site"}
               </div>
 
               <div className="table-toolbar">

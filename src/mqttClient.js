@@ -2,7 +2,11 @@
 const mqtt = require("mqtt");
 const crypto = require("crypto");
 
-//const { validateSensorData } = require("./validation");
+const {
+    validateSensorData,
+    validateRegisteredDevice
+} = require("./validation");
+
 const { saveReading } = require("./csvStorage");
 const { enqueueReading } = require("./submissionQueue");
 
@@ -51,6 +55,188 @@ function createReadingFingerprint(reading) {
         .digest("hex");
 }
 
+// Extract the site ID from the configured MQTT topic pattern.
+// Example: airquality/+/sensors
+// Incoming: airquality/SITE001/sensors
+function extractSiteIdFromTopic(topic) {
+    const expectedSegments = MQTT_TOPIC.split("/");
+    const actualSegments = topic.split("/");
+
+    if (expectedSegments.length !== actualSegments.length) {
+        return null;
+    }
+
+    const wildcardIndexes = [];
+
+    for (let i = 0; i < expectedSegments.length; i++) {
+        if (expectedSegments[i] === "+") {
+            wildcardIndexes.push(i);
+            continue;
+        }
+
+        if (
+            expectedSegments[i] !== actualSegments[i] ||
+            actualSegments[i] === ""
+        ) {
+            return null;
+        }
+    }
+
+    // We need exactly one wildcard to identify the site.
+    if (wildcardIndexes.length !== 1) {
+        return null;
+    }
+
+    const siteId = actualSegments[wildcardIndexes[0]];
+
+    return siteId || null;
+}
+
+function processIncomingReading(topic, message) {
+    let reading;
+
+    try {
+        reading = JSON.parse(message.toString());
+    } catch (error) {
+        console.error("[MQTT] Invalid JSON:", error.message);
+        return;
+    }
+
+    // 1. Identify site from MQTT topic.
+    const topicSiteId = extractSiteIdFromTopic(topic);
+
+    if (!topicSiteId) {
+        console.warn("[MQTT] Rejected unexpected topic:", topic);
+        return;
+    }
+
+    // 2. Ensure the payload belongs to the topic's site.
+    if (reading.site_id !== topicSiteId) {
+        console.warn("[MQTT] Site ID mismatch. Reading rejected.", {
+            topicSiteId,
+            payloadSiteId: reading.site_id,
+            deviceId: reading.device_id
+        });
+        return;
+    }
+
+    // 3. Validate sensor payload.
+    const validation = validateSensorData(reading);
+
+    if (!validation.valid) {
+        console.warn("[MQTT] Invalid sensor reading:", {
+            siteId: topicSiteId,
+            deviceId: reading.device_id,
+            errors: validation.errors
+        });
+        return;
+    }
+
+    // 4. Verify site/device registration and active status.
+    let registration;
+
+    try {
+        registration = validateRegisteredDevice(
+            topicSiteId,
+            reading.device_id
+        );
+    } catch (error) {
+        console.error(
+            "[MQTT] Device registration lookup failed:",
+            error.message
+        );
+        return;
+    }
+
+    if (!registration.valid) {
+        console.warn("[MQTT] Unregistered or inactive device:", {
+            siteId: topicSiteId,
+            deviceId: reading.device_id,
+            reason: registration.message
+        });
+        return;
+    }
+
+    // 5. Deduplicate the reading.
+    const fingerprint = createReadingFingerprint(reading);
+
+    try {
+        if (hasProcessedReading(fingerprint)) {
+            console.log("[MQTT] Duplicate reading ignored:", {
+                siteId: topicSiteId,
+                deviceId: reading.device_id
+            });
+            return;
+        }
+    } catch (error) {
+        console.error(
+            "[MQTT] Deduplication check failed:",
+            error.message
+        );
+        return;
+    }
+
+    // 6. Save the reading.
+    let storageResult;
+
+    try {
+        storageResult = saveReading(reading);
+
+        console.log("[MQTT] Reading saved:", {
+            siteId: topicSiteId,
+            deviceId: reading.device_id,
+            file: storageResult.file
+        });
+    } catch (error) {
+        console.error("[MQTT] CSV storage failed:", error.message);
+        return;
+    }
+
+    // 7. Notify connected dashboards.
+    try {
+        broadcastReadingSaved({
+            date: storageResult.date,
+            device_id: reading.device_id,
+            site_id: topicSiteId
+        });
+
+        console.log("[MQTT] Dashboard notification sent:", {
+            siteId: topicSiteId,
+            deviceId: reading.device_id
+        });
+    } catch (error) {
+        console.error(
+            "[MQTT] Live dashboard notification failed:",
+            error.message
+        );
+    }
+
+    // 8. Add the reading to the CIDCO submission queue.
+    try {
+        enqueueReading(reading);
+
+        console.log("[MQTT] Reading added to submission queue.");
+    } catch (error) {
+        console.error("[MQTT] Queue insertion failed:", error.message);
+        return;
+    }
+
+    // 9. Mark as processed after successful storage and queue insertion.
+    try {
+        markReadingProcessed(fingerprint);
+
+        console.log("[MQTT] Reading successfully processed:", {
+            siteId: topicSiteId,
+            deviceId: reading.device_id
+        });
+    } catch (error) {
+        console.error(
+            "[MQTT] Failed to mark reading as processed:",
+            error.message
+        );
+    }
+}
+
 function startMqttClient() {
     if (!MQTT_URL || !MQTT_USERNAME || !MQTT_PASSWORD) {
         throw new Error(
@@ -73,14 +259,10 @@ function startMqttClient() {
     const options = {
         username: MQTT_USERNAME,
         password: MQTT_PASSWORD,
-
         clientId: `aqi_backend_${process.pid}`,
-
         rejectUnauthorized: true,
-
         reconnectPeriod: RECONNECT_PERIOD,
         connectTimeout: CONNECT_TIMEOUT,
-
         clean: true
     };
 
@@ -101,7 +283,6 @@ function startMqttClient() {
 
     const client = mqtt.connect(MQTT_URL, options);
 
-    // Successful connection.
     client.on("connect", (connack) => {
         console.log(
             `[MQTT CONNECT] ${new Date().toISOString()}`,
@@ -129,94 +310,10 @@ function startMqttClient() {
         );
     });
 
-    // Incoming MQTT messages.
     client.on("message", (topic, message) => {
-        console.log("Topic:", topic);
-        console.log("Raw message:", message.toString());
-
-        let reading;
-
-        try {
-            reading = JSON.parse(message.toString());
-        } catch (error) {
-            console.error("Invalid MQTT JSON:", error.message);
-            return;
-        }
-
-        console.log("MQTT message received:", topic);
-
-        const fingerprint = createReadingFingerprint(reading);
-
-        try {
-            if (hasProcessedReading(fingerprint)) {
-                console.log(
-                    "Duplicate reading ignored:",
-                    reading.device_id
-                );
-                return;
-            }
-        } catch (error) {
-            console.error("Deduplication check failed:", error.message);
-            return;
-        }
-
-        let storageResult;
-
-        try {
-            storageResult = saveReading(reading);
-
-            console.log(
-                "Sensor reading saved:",
-                reading.device_id,
-                storageResult.file
-            );
-        } catch (error) {
-            console.error("CSV storage failed:", error.message);
-            return;
-        }
-
-        try {
-            broadcastReadingSaved({
-                date: storageResult.date,
-                device_id: reading.device_id,
-                site_id: reading.site_id
-            });
-
-            console.log(
-                "Live dashboard notification sent:",
-                reading.device_id
-            );
-        } catch (error) {
-            console.error(
-                "Live dashboard notification failed:",
-                error.message
-            );
-        }
-
-        try {
-            enqueueReading(reading);
-            console.log("Reading added to local queue.");
-        } catch (error) {
-            console.error("Queue insertion failed:", error.message);
-            return;
-        }
-
-        try {
-            markReadingProcessed(fingerprint);
-
-            console.log(
-                "Reading successfully processed:",
-                reading.device_id
-            );
-        } catch (error) {
-            console.error(
-                "Failed to mark reading as processed:",
-                error.message
-            );
-        }
+        processIncomingReading(topic, message);
     });
 
-    // Connection errors.
     client.on("error", (error) => {
         console.error("[MQTT ERROR]", {
             timestamp: new Date().toISOString(),
@@ -228,15 +325,10 @@ function startMqttClient() {
         });
     });
 
-    // Reconnection.
     client.on("reconnect", () => {
-        console.warn(
-            "[MQTT RECONNECT]",
-            new Date().toISOString()
-        );
+        console.warn("[MQTT RECONNECT]", new Date().toISOString());
     });
 
-    // Connection closed.
     client.on("close", () => {
         console.warn(
             "[MQTT CLOSE]",
@@ -246,15 +338,10 @@ function startMqttClient() {
         );
     });
 
-    // Connection lost.
     client.on("offline", () => {
-        console.warn(
-            "[MQTT OFFLINE]",
-            new Date().toISOString()
-        );
+        console.warn("[MQTT OFFLINE]", new Date().toISOString());
     });
 
-    // MQTT 5 disconnect packet, if applicable.
     client.on("disconnect", (packet) => {
         console.warn(
             "[MQTT DISCONNECT PACKET]",
@@ -263,15 +350,10 @@ function startMqttClient() {
         );
     });
 
-    // Connection ended.
     client.on("end", () => {
-        console.warn(
-            "[MQTT END]",
-            new Date().toISOString()
-        );
+        console.warn("[MQTT END]", new Date().toISOString());
     });
 
-    // Underlying TCP/TLS socket diagnostics.
     client.on("connect", () => {
         const stream = client.stream;
 
@@ -301,5 +383,6 @@ function startMqttClient() {
 
 module.exports = {
     startMqttClient,
-    createReadingFingerprint
+    createReadingFingerprint,
+    extractSiteIdFromTopic
 };

@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const DATA_DIR = path.join(__dirname, "../data");
+const DATA_DIR = process.env.AQI_DATA_DIR || path.join(__dirname, "../data");
 const DEDUP_FILE = path.join(DATA_DIR, "processed_readings.json");
 
 function initializeDeduplication() {

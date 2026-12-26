@@ -1,26 +1,22 @@
+
 const axios = require("axios");
 
-const GOV_API_URL = process.env.GOV_API_URL;
-const GOV_API_KEY = process.env.GOV_API_KEY;
-const PUBLIC_SITE_ID = process.env.PUBLIC_SITE_ID;
-
-// Convert one CSV reading into CIDCO JSON and submit it.
-async function sendReadingToGovernment(reading) {
-
-    // Validate configuration
-    if (!GOV_API_URL || !GOV_API_KEY || !PUBLIC_SITE_ID) {
-        console.warn("CIDCO API configuration is incomplete.");
-
+// Submit one reading using the credentials belonging to its site.
+async function sendReadingToGovernment(reading, credentials) {
+    if (
+        !credentials?.cidco_api_url ||
+        !credentials?.cidco_api_key ||
+        !credentials?.public_site_id
+    ) {
         return {
             success: false,
             skipped: true,
-            message: "CIDCO API credentials are not configured"
+            message: "Site CIDCO credentials are not configured."
         };
     }
 
-    // Prepare individual JSON payload
     const payload = {
-        publicSiteId: PUBLIC_SITE_ID,
+        publicSiteId: credentials.public_site_id,
         readingDateTime: reading.timestamp,
         aqi: Number(reading.aqi),
         pm25: Number(reading.pm25),
@@ -30,25 +26,23 @@ async function sendReadingToGovernment(reading) {
     };
 
     try {
-
         const response = await axios.post(
-            GOV_API_URL,
+            credentials.cidco_api_url,
             payload,
             {
                 headers: {
                     "Content-Type": "application/json",
-                    "X-API-KEY": GOV_API_KEY
+                    "X-API-KEY": credentials.cidco_api_key
                 },
                 timeout: 10000
             }
         );
 
-        // Verify CIDCO response
         if (response.data?.success !== true) {
             return {
                 success: false,
                 status: response.status,
-                message: "CIDCO did not confirm the reading",
+                message: "CIDCO did not confirm the reading.",
                 data: response.data
             };
         }
@@ -64,17 +58,16 @@ async function sendReadingToGovernment(reading) {
             readingId: response.data.readingId,
             data: response.data
         };
-
     } catch (error) {
-
+        // Log status only; never log request headers or credentials.
         console.error(
-            "CIDCO submission failed:",
-            error.response?.data || error.message
+            "CIDCO submission failed. HTTP status:",
+            error.response?.status || "No response"
         );
 
         return {
             success: false,
-            message: "CIDCO submission failed",
+            message: "CIDCO submission failed.",
             status: error.response?.status || null,
             data: error.response?.data || null
         };

@@ -9,6 +9,7 @@ const migrate = db.transaction(() => {
             site_id TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL,
             location TEXT,
+            description TEXT,
             is_active INTEGER NOT NULL DEFAULT 1
                 CHECK(is_active IN (0, 1)),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -24,7 +25,7 @@ const migrate = db.transaction(() => {
         CREATE TABLE IF NOT EXISTS devices (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             device_id TEXT NOT NULL UNIQUE,
-            site_id INTEGER NOT NULL UNIQUE,
+            site_id INTEGER NOT NULL,
             api_key_hash TEXT NOT NULL,
             is_active INTEGER NOT NULL DEFAULT 1
                 CHECK(is_active IN (0, 1)),
