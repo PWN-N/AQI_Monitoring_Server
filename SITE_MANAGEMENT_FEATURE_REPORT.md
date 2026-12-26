@@ -18,8 +18,9 @@ The dashboard now starts admins in an **All Sites · Global overview** and provi
 - `scripts/migrations/003_multiple_devices_per_site.js` — removes the old unique constraint on `devices.site_id` with a temporary SQLite rebuild, preserving device rows and assignment references.
 - `src/devices/deviceController.js` — allows another unique device ID to be registered under a site; existing admin-only site device listing returns the records tied to that site.
 - `dashboard/src/userManagement.jsx` — reads every active device through the existing per-site device API when building operator assignment choices.
+- `test/multiple-devices-migration.test.js` — verifies the legacy SQLite device table rebuild preserves device and assignment data and permits multiple devices per site.
 - `src/csvSubmissionService.js` — filters inactive-site readings before the CIDCO submission loop, including scheduler/global submissions.
-- `test/access-control.integration.test.js` — registration, duplicate/invalid input, site switching API scope, deactivation/reactivation, historical preservation, inactive MQTT and CIDCO protections, and frontend wiring coverage.
+- `test/access-control.integration.test.js` — HTTP registration, duplicate/invalid input, site switching API scope, deactivation/reactivation, historical preservation, inactive MQTT and CIDCO protections, multiple-device association, and frontend wiring coverage.
 
 ## Site management behavior
 
@@ -31,11 +32,11 @@ The existing admin-only site endpoints remain in use:
 
 Deactivation removes the site from the active-site selector. Normal selected-site access is rejected by centralized access checks. Assigned operators lose access, MQTT validation rejects readings for the inactive site, existing SSE streams are closed on the next broadcast or heartbeat scope check, and explicit CIDCO requests for the site are rejected. Global CIDCO submissions now skip readings for inactive sites before outbound requests. Reactivating the site restores site-level access subject to the existing active device and operator-assignment checks.
 
-The management page displays name, site ID, location, active status, all device IDs for the site, device count, each device's active state, and the latest available device-seen timestamp. It loads device details from `GET /api/sites/:id/devices`, which remains behind the existing administrator-only site router. The table shows “No devices registered” for empty sites. Device IDs are grouped beneath their site, each ID has a copy action, and the table scrolls horizontally on narrow screens. Site and device IDs use readable monospace styling with light neutral backgrounds in light mode and dark neutral backgrounds with light text in dark mode.
+The management page displays name, complete site ID, location, active status, device IDs grouped under their corresponding site, device count, each device's active state, and the latest available device-seen timestamp. It loads device details from `GET /api/sites/:id/devices`, which remains behind the existing administrator-only site router. The table shows “No devices registered” for empty sites. Site IDs and every device ID have a copy action and transient “Copied” confirmation. IDs use readable monospace styling with light neutral backgrounds in light mode and dark neutral backgrounds with light text in dark mode. The table scrolls horizontally on narrow screens without truncating IDs.
 
 The deactivation confirmation names the site and explains that normal access ends while historical data and credentials remain preserved. Site and device responses do not include sensor API key hashes or CIDCO credentials.
 
-The table uses separate **SITE NAME**, **SITE ID**, **LOCATION**, **STATUS**, **DEVICES**, **LAST DEVICE SEEN**, and **ACTIONS** columns. The full site ID uses a monospace style and remains on one line; the table scrolls horizontally on narrow screens.
+The table uses the requested **SITE NAME**, **SITE ID**, **LOCATION**, **STATUS**, **DEVICE IDs**, **DEVICE COUNT**, **LAST DEVICE SEEN**, and **ACTIONS** columns. Multiple registered device IDs display on separate list rows under their site. Device status is shown from the existing API response; last-seen timestamps are based on existing device data. No sensor API key hashes or CIDCO credentials are returned by the site/device display APIs.
 
 ## Optional per-site CIDCO configuration
 
@@ -62,7 +63,7 @@ Unauthorized operator registration and status changes returned 403. Duplicate si
 
 The test suite made actual HTTP requests to a localhost Express app. It verified admin site registration, listing, switching to an empty site, inactive-site access rejection, operator loss of access after site deactivation, viewer scope behavior, SSE invalidation, MQTT rejection of an inactive site's reading, and CIDCO denial for an inactive selected site. It also verified that an admin global CIDCO submission did not send the inactive site's reading to the mocked outbound function.
 
-`npm test` completed with **10 tests passed, 0 failed**. No real CIDCO request or MQTT broker connection was made.
+`npm test` completed with **10 tests passed, 0 failed**. The HTTP tests ran against the isolated Express fixture and temporary SQLite data. CIDCO calls were mocked. MQTT connection behavior used a stub and the reserved `fixture.invalid` URL. No real CIDCO submission or broker connection was made.
 
 The HTTP suite verified non-admin credential status/configuration requests return 403, site registration without credentials, sequential per-site credential setup, failed credential save with site preservation, and the no-overwrite behavior for omitted credentials. It also verified multiple device registration/listing, site/device association, no-device output, and credential-field omission. Source checks verified the separate ID columns, copy calls, and optional credential request branch. Browser-level clipboard interaction was not run because browser automation is not configured.
 
@@ -70,11 +71,12 @@ Other checks:
 
 - Backend `node --check` across source, migrations, and tests: passed.
 - `cd dashboard && npm run build`: passed.
-- `cd dashboard && npm run lint`: passed with no warnings.
+- `cd dashboard && npm run lint`: passed with no warnings. An initial lint run found a synchronous state update in the device-loading effect; that was removed, and the final lint run passed.
+- `scripts/migrations/003_multiple_devices_per_site.js` migration test: passed against a temporary legacy-shaped SQLite database. Existing device rows and assignment references were preserved, and a second device could be added to the same site.
 - Description migration smoke test: passed against a temporary legacy-shaped SQLite database; the new column was added and verified.
 - CRLF-aware `git diff --check`: passed.
 
-The UI selection wiring was covered by source assertions and a successful production build. No browser automation is configured, so in-browser visual and interaction testing was not run. The server-side site-specific requests and authorization were exercised through HTTP integration tests.
+The UI wiring, column labels, exact ID copy values, empty state, and absence of credential fields were covered by frontend source assertions and a successful production build. No browser automation is configured, so actual clipboard interaction and visual rendering in a browser remain unverified. The server-side site-specific requests and authorization were exercised through HTTP integration tests.
 
 ## Remaining deployment step
 

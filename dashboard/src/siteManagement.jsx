@@ -13,27 +13,22 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
   const [credentialForm, setCredentialForm] = useState({ cidco_api_url: "", public_site_id: "", cidco_api_key: "" });
   const [credentialSaving, setCredentialSaving] = useState(false);
   const [devicesBySite, setDevicesBySite] = useState({});
-  const [devicesLoading, setDevicesLoading] = useState(false);
   const [copiedId, setCopiedId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    if (sites.length === 0) {
-      setDevicesBySite({});
-      setDevicesLoading(false);
-      return () => { cancelled = true; };
-    }
+    if (sites.length === 0) return () => { cancelled = true; };
 
-    setDevicesLoading(true);
-    Promise.all(sites.map(async (site) => {
-      const response = await fetch(`${API_URL}/${site.id}/devices`, { credentials: "same-origin" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || `Unable to retrieve devices for ${site.site_id}.`);
-      return [site.id, data.devices || []];
-    }))
+    void Promise.all(
+      sites.map(async (site) => {
+        const response = await fetch(`${API_URL}/${site.id}/devices`, { credentials: "same-origin" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || `Unable to retrieve devices for ${site.site_id}.`);
+        return [site.id, data.devices || []];
+      })
+    )
       .then((entries) => { if (!cancelled) setDevicesBySite(Object.fromEntries(entries)); })
-      .catch((err) => { if (!cancelled) setFormError(err.message); })
-      .finally(() => { if (!cancelled) setDevicesLoading(false); });
+      .catch((err) => { if (!cancelled) setFormError(err.message); });
 
     return () => { cancelled = true; };
   }, [sites]);
@@ -241,7 +236,7 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
                   <td><span className="copyable-id"><code className="site-id-value" title="Site ID">{site.site_id}</code><button type="button" className="copy-id-button" aria-label={`Copy site ID ${site.site_id}`} title={`Copy ${site.site_id}`} onClick={() => void copyIdentifier(site.site_id)}>{copiedId === site.site_id ? "Copied" : <span aria-hidden="true">▢</span>}</button></span></td>
                   <td>{site.location || "—"}</td>
                   <td><span className={`site-status ${site.is_active ? "active" : "inactive"}`}>{site.is_active ? "Active" : "Inactive"}</span></td>
-                  <td>{devicesLoading && !devicesBySite[site.id] ? "Loading devices..." : siteDevices.length === 0 ? "No devices registered" : <ul className="site-device-list">{siteDevices.map((device) => <li key={device.id}><span className="copyable-id"><code className="site-id-value" title="Device ID">{device.device_id}</code><button type="button" className="copy-id-button" aria-label={`Copy device ID ${device.device_id}`} title={`Copy ${device.device_id}`} onClick={() => void copyIdentifier(device.device_id)}>{copiedId === device.device_id ? "Copied" : <span aria-hidden="true">▢</span>}</button></span><span className={`device-status ${device.is_active ? "active" : "inactive"}`}>{device.is_active ? "Active" : "Inactive"}</span></li>)}</ul>}</td>
+                  <td>{!Object.hasOwn(devicesBySite, site.id) ? "Loading devices..." : siteDevices.length === 0 ? "No devices registered" : <ul className="site-device-list">{siteDevices.map((device) => <li key={device.id}><span className="copyable-id"><code className="site-id-value" title="Device ID">{device.device_id}</code><button type="button" className="copy-id-button" aria-label={`Copy device ID ${device.device_id}`} title={`Copy ${device.device_id}`} onClick={() => void copyIdentifier(device.device_id)}>{copiedId === device.device_id ? "Copied" : <span aria-hidden="true">▢</span>}</button></span><span className={`device-status ${device.is_active ? "active" : "inactive"}`}>{device.is_active ? "Active" : "Inactive"}</span></li>)}</ul>}</td>
                   <td>{site.device_count ?? siteDevices.length}</td>
                   <td>{latestSeen ? new Date(latestSeen).toLocaleString() : "—"}</td>
                   <td className="site-row-actions">
