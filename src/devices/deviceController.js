@@ -32,7 +32,7 @@ function registerDevice(req, res) {
         const cleanDeviceId = device_id.trim();
 
         const site = db.prepare(`
-            SELECT id, site_id, is_active
+            SELECT id, site_id, is_active, is_deleted
             FROM sites
             WHERE id = ?
         `).get(siteDbId);
@@ -44,7 +44,7 @@ function registerDevice(req, res) {
             });
         }
 
-        if (!site.is_active) {
+        if (!site.is_active || site.is_deleted) {
             return res.status(409).json({
                 success: false,
                 message: "Cannot register a device for an inactive site."

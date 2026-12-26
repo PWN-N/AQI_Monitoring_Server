@@ -159,6 +159,7 @@ function validateRegisteredDevice(siteId, deviceId) {
             s.site_id = ?
             AND d.device_id = ?
             AND s.is_active = 1
+            AND s.is_deleted = 0
             AND d.is_active = 1
         LIMIT 1
     `).get(siteId, deviceId);

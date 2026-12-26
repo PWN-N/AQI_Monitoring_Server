@@ -12,7 +12,8 @@ const {
     getAllSites,
     getSiteById,
     updateSite,
-    updateSiteStatus
+    updateSiteStatus,
+    deleteSite
 } = require("./siteController");
 
 const {
@@ -34,6 +35,7 @@ router.get("/", getAllSites);
 router.get("/:id", getSiteById);
 router.patch("/:id", updateSite);
 router.patch("/:id/status", updateSiteStatus);
+router.delete("/:id", deleteSite);
 router.post("/:id/devices", registerDevice);
 router.get("/:id/devices", getDevicesBySite);
 router.put("/:id/cidco-credentials", updateSiteCredentials);

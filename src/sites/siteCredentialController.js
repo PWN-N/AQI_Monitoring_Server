@@ -70,7 +70,7 @@ function updateSiteCredentials(req, res) {
         const site = db.prepare(`
             SELECT id, site_id
             FROM sites
-            WHERE id = ?
+            WHERE id = ? AND is_deleted = 0
         `).get(siteDbId);
 
         if (!site) {
@@ -127,7 +127,7 @@ function getSiteCredentialsStatus(req, res) {
         const site = db.prepare(`
             SELECT id, site_id
             FROM sites
-            WHERE id = ?
+            WHERE id = ? AND is_deleted = 0
         `).get(siteDbId);
 
         if (!site) {

@@ -111,6 +111,7 @@ function resetFixtureState() {
     db.prepare("UPDATE users SET is_active = 1").run();
     db.prepare("UPDATE sites SET is_active = 1").run();
     db.prepare("UPDATE sites SET is_active = 0 WHERE site_id LIKE 'SITE_FEATURE_%'").run();
+    db.prepare("UPDATE sites SET is_deleted = 0").run();
     db.prepare("UPDATE devices SET is_active = 1").run();
     db.prepare("DELETE FROM user_devices").run();
     db.prepare("INSERT INTO user_devices (user_id, device_id) VALUES (?, ?)").run(userIds.operatorA, 101);
@@ -189,6 +190,7 @@ test.before(async () => {
         CREATE TABLE sites (
             id INTEGER PRIMARY KEY, site_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
             location TEXT, description TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE devices (
@@ -461,6 +463,41 @@ test("admin site management registers, switches, deactivates, preserves, and rea
     assert.equal(response.status, 200);
     assert.equal((await responseJson(await request("/api/sites", "admin"))).sites.find((site) => site.site_id === siteCode).is_active, true);
     assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, userIds.operatorA)).status, 200);
+
+    const archiveResponse = await request(`/api/sites/${created.id}`, "admin", { method: "DELETE" });
+    assert.equal(archiveResponse.status, 200);
+    const archiveBody = await responseJson(archiveResponse);
+    assert.equal(archiveBody.site.is_deleted, true);
+    assert.equal(JSON.stringify(archiveBody).includes("fixture-key-feature"), false);
+    const archivedRow = db.prepare("SELECT is_active, is_deleted FROM sites WHERE id = ?").get(created.id);
+    assert.deepEqual(archivedRow, { is_active: 0, is_deleted: 1 });
+    const archivedSiteList = await responseJson(await request("/api/sites", "admin"));
+    const archivedSiteSummary = archivedSiteList.sites.find((site) => site.site_id === siteCode);
+    assert.equal(archivedSiteSummary.is_deleted, true);
+    assert.equal(JSON.stringify(archivedSiteSummary).includes("fixture-key-feature"), false);
+    assert.equal((await request(`/api/sites/${created.id}`, "admin")).status, 404);
+    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, "admin")).status, 404);
+    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${siteCode}`, "admin")).status, 404);
+    assert.equal((await request(`/api/sites/${created.id}/status`, "admin", { method: "PATCH", body: { is_active: true } })).status, 409);
+    assert.equal((await request(`/api/sites/${created.id}/devices`, "admin", { method: "POST", body: { device_id: "DEVICE_ARCHIVED_TRY" } })).status, 409);
+    assert.equal((await request(`/api/sites/${created.id}/cidco-credentials`, "admin")).status, 404);
+    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, userIds.operatorA)).status, 403);
+    assert.equal(validateRegisteredDevice(siteCode, siteReading.device_id).valid, false);
+    assert.equal(getDecryptedSiteCredentials(siteCode), null);
+    assert.equal(getDailyReadings(REPORT_DATE, siteCode).length, 1);
+    assert.equal(getQueueStats().total, queueCount);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "submission_status.json"), "utf8")).some((record) => record.siteId === siteCode), true);
+    assert.equal(db.prepare("SELECT id FROM site_credentials WHERE site_id = ?").get(created.id).id > 0, true);
+    const archivedOutbound = [];
+    axios.post = async (_url, payload) => {
+        archivedOutbound.push(payload.publicSiteId);
+        return { status: 200, data: { success: true, readingId: `archive-fixture-${archivedOutbound.length}` } };
+    };
+    await request("/api/cidco/submit", "admin", { method: "POST", body: { date: REPORT_DATE } });
+    assert.equal(archivedOutbound.includes("PUBLIC_FEATURE"), false);
+    axios.post = originalAxiosPost;
+    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=SITE_A`, "admin")).status, 200);
+    assert.equal(validateRegisteredDevice("SITE_A", "DEVICE_A").valid, true);
 
     for (const siteId of [10, 20, created.id, configuredSite.id]) {
         const site = db.prepare("SELECT is_active FROM sites WHERE id = ?").get(siteId);
@@ -751,6 +788,7 @@ test("frontend build and source expose the requested role controls", async () =>
     const appSource = fs.readFileSync(path.join(__dirname, "../dashboard/src/App.jsx"), "utf8");
     const userSource = fs.readFileSync(path.join(__dirname, "../dashboard/src/userManagement.jsx"), "utf8");
     const siteSource = fs.readFileSync(path.join(__dirname, "../dashboard/src/siteManagement.jsx"), "utf8");
+    const cssSource = fs.readFileSync(path.join(__dirname, "../dashboard/src/App.css"), "utf8");
     const mqttSource = fs.readFileSync(path.join(__dirname, "../src/mqttClient.js"), "utf8");
     const csvSource = fs.readFileSync(path.join(__dirname, "../src/csvStorage.js"), "utf8");
     const credentialSource = fs.readFileSync(path.join(__dirname, "../src/sites/siteCredentialService.js"), "utf8");
@@ -770,9 +808,13 @@ test("frontend build and source expose the requested role controls", async () =>
     assert.match(siteSource, /DEVICE IDs/);
     assert.match(siteSource, /DEVICE COUNT/);
     assert.match(siteSource, /No devices registered/);
-    assert.match(siteSource, /navigator\.clipboard\.writeText\(value\)/);
-    assert.match(siteSource, /copyIdentifier\(site\.site_id\)/);
-    assert.match(siteSource, /copyIdentifier\(device\.device_id\)/);
+    assert.doesNotMatch(siteSource, /copyIdentifier|copy-id-button/);
+    assert.match(siteSource, /method: "DELETE"/);
+    assert.match(siteSource, /Historical CSV readings, SQLite records, CIDCO submission history, queued records, and credentials will be preserved/);
+    assert.match(siteSource, /site\.is_deleted \? "Archived"/);
+    assert.match(cssSource, /\.button-danger/);
+    assert.match(cssSource, /background: var\(--white\)/);
+    assert.match(cssSource, /\.site-row-actions[\s\S]*?flex-direction: column/);
     assert.match(siteSource, /CIDCO API Configuration \(Optional\)/);
     assert.match(siteSource, /if \(form\.cidco_api_key\.trim\(\)\)/);
     assert.match(siteSource, /The site was created, but CIDCO credentials were not saved/);
@@ -864,6 +906,10 @@ test("MQTT startup subscribes to the configured pattern and validates site/devic
     client.emit("message", "airquality/SITE_B/sensors", Buffer.from(JSON.stringify({ ...validReading, site_id: "SITE_A" })));
     client.emit("message", "airquality/SITE_B/sensors", Buffer.from(JSON.stringify({ ...validReading, device_id: "UNKNOWN_DEVICE" })));
     client.emit("message", "airquality/SITE_B/sensors", Buffer.from(JSON.stringify(validReading)));
+    assert.equal(getDailyReadings("2026-12-26", "SITE_B").length, 1);
+    assert.equal(getQueueStats().total, 1);
+    db.prepare("UPDATE sites SET is_active = 0, is_deleted = 1 WHERE id = 20").run();
+    client.emit("message", "airquality/SITE_B/sensors", Buffer.from(JSON.stringify({ ...validReading, timestamp: "2026-12-26T08:10:00.000Z" })));
     assert.equal(getDailyReadings("2026-12-26", "SITE_B").length, 1);
     assert.equal(getQueueStats().total, 1);
     mqttConnectStub = null;

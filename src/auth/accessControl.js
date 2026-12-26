@@ -24,7 +24,7 @@ function getUserScope(user) {
             JOIN devices d ON d.id = ud.device_id
             JOIN sites s ON s.id = d.site_id
             WHERE ud.user_id = ? AND u.is_active = 1
-              AND d.is_active = 1 AND s.is_active = 1
+              AND d.is_active = 1 AND s.is_active = 1 AND s.is_deleted = 0
         `).get(user.id);
         if (!assignment) return { error: 403 };
         return {
@@ -38,7 +38,7 @@ function getUserScope(user) {
     if (user.role === "viewer") {
         const configured = publicViewerSiteIds();
         const active = configured.length
-            ? db.prepare(`SELECT site_id FROM sites WHERE is_active = 1 AND site_id IN (${configured.map(() => "?").join(",")})`).all(...configured).map(row => row.site_id)
+            ? db.prepare(`SELECT site_id FROM sites WHERE is_active = 1 AND is_deleted = 0 AND site_id IN (${configured.map(() => "?").join(",")})`).all(...configured).map(row => row.site_id)
             : [];
         return { role: "viewer", siteIds: active, deviceIds: [], error: active.length ? null : 403 };
     }
@@ -50,7 +50,7 @@ function validateSite(siteId) {
     const site = db.prepare(`
         SELECT s.site_id, d.device_id
         FROM sites s LEFT JOIN devices d ON d.site_id = s.id AND d.is_active = 1
-        WHERE s.site_id = ? AND s.is_active = 1
+        WHERE s.site_id = ? AND s.is_active = 1 AND s.is_deleted = 0
     `).get(siteId);
     return site ? { site } : { error: 404 };
 }

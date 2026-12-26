@@ -74,6 +74,7 @@ function getDecryptedSiteCredentials(siteCode) {
         INNER JOIN sites s ON s.id = sc.site_id
         WHERE s.site_id = ?
           AND s.is_active = 1
+          AND s.is_deleted = 0
     `).get(siteCode);
 
     if (!row || !row.cidco_api_key_encrypted) {

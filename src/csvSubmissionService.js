@@ -260,7 +260,7 @@ async function submitDailyCsv(date, siteId = null) {
             return { success: false, message: "Invalid site ID." };
         }
         const activeSiteIds = new Set(
-            db.prepare("SELECT site_id FROM sites WHERE is_active = 1").all().map(site => site.site_id)
+            db.prepare("SELECT site_id FROM sites WHERE is_active = 1 AND is_deleted = 0").all().map(site => site.site_id)
         );
         const readings = getDailyReadingsForSubmission(date, siteId)
             .filter(reading => activeSiteIds.has(reading.site_id));

@@ -31,7 +31,7 @@ function setDeviceAssignment(req, res) {
             if (user.is_active !== 1) return { status: 409, message: "Inactive users cannot be assigned." };
             const device = db.prepare(`SELECT d.id, d.device_id, s.site_id, s.name AS site_name
                 FROM devices d JOIN sites s ON s.id = d.site_id
-                WHERE d.id = ? AND d.is_active = 1 AND s.is_active = 1`).get(deviceId);
+                WHERE d.id = ? AND d.is_active = 1 AND s.is_active = 1 AND s.is_deleted = 0`).get(deviceId);
             if (!device) return { status: 400, message: "Active device is unavailable." };
             db.prepare(`INSERT INTO user_devices (user_id, device_id) VALUES (?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET device_id = excluded.device_id, created_at = CURRENT_TIMESTAMP`).run(userId, deviceId);

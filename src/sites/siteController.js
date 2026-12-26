@@ -29,6 +29,7 @@ function publicSite(site) {
         location: site.location,
         description: site.description || null,
         is_active: Boolean(site.is_active),
+        is_deleted: Boolean(site.is_deleted),
         device_count: site.device_count ?? (site.device_id ? 1 : 0),
         last_device_seen_at: site.last_device_seen_at || null,
         device: site.device_id
@@ -219,7 +220,7 @@ function getSiteById(req, res) {
                 (SELECT d.is_active FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_is_active,
                 (SELECT d.last_seen_at FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS last_seen_at
             FROM sites s
-            WHERE s.id = ?
+            WHERE s.id = ? AND s.is_deleted = 0
         `).get(id);
 
         if (!site) {
@@ -305,7 +306,7 @@ function updateSite(req, res) {
         }
 
         const existing = db.prepare(`
-            SELECT id FROM sites WHERE id = ?
+            SELECT id FROM sites WHERE id = ? AND is_deleted = 0
         `).get(id);
 
         if (!existing) {
@@ -379,13 +380,20 @@ function updateSiteStatus(req, res) {
         }
 
         const site = db.prepare(`
-            SELECT id, is_active FROM sites WHERE id = ?
+            SELECT id, is_active, is_deleted FROM sites WHERE id = ?
         `).get(id);
 
         if (!site) {
             return res.status(404).json({
                 success: false,
                 message: "Site not found."
+            });
+        }
+
+        if (site.is_deleted) {
+            return res.status(409).json({
+                success: false,
+                message: "Archived sites cannot be activated or deactivated."
             });
         }
 
@@ -423,10 +431,48 @@ function updateSiteStatus(req, res) {
     }
 }
 
+// ARCHIVE SITE WITHOUT REMOVING HISTORICAL DATA
+function deleteSite(req, res) {
+    try {
+        const id = getSiteId(req);
+        if (!id) {
+            return res.status(400).json({ success: false, message: "Invalid site ID." });
+        }
+
+        const site = db.prepare(`
+            SELECT id, site_id, name, is_deleted
+            FROM sites
+            WHERE id = ?
+        `).get(id);
+        if (!site) {
+            return res.status(404).json({ success: false, message: "Site not found." });
+        }
+        if (site.is_deleted) {
+            return res.status(409).json({ success: false, message: "Site is already archived." });
+        }
+
+        db.prepare(`
+            UPDATE sites
+            SET is_deleted = 1, is_active = 0, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND is_deleted = 0
+        `).run(id);
+
+        return res.status(200).json({
+            success: true,
+            message: `Site ${site.name} (${site.site_id}) was archived. Historical data and credentials were preserved.`,
+            site: { id: site.id, site_id: site.site_id, is_deleted: true }
+        });
+    } catch (error) {
+        console.error("Archive site error:", error.message);
+        return res.status(500).json({ success: false, message: "Unable to archive site." });
+    }
+}
+
 module.exports = {
     createSite,
     getAllSites,
     getSiteById,
     updateSite,
-    updateSiteStatus
+    updateSiteStatus,
+    deleteSite
 };

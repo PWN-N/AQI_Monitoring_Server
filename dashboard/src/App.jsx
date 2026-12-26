@@ -138,7 +138,7 @@ function Dashboard({ user, onLogout }) {
     user.role === "admin" || user.role === "operator";
 
   const selectedSite = sites.find((site) => site.site_id === viewSiteId);
-  const activeSites = sites.filter((site) => site.is_active);
+  const activeSites = sites.filter((site) => site.is_active && !site.is_deleted);
 
   const refreshSites = useCallback(async () => {
     try {
@@ -182,7 +182,7 @@ function Dashboard({ user, onLogout }) {
   const handleSiteStatusChanged = useCallback(async (site, isActive) => {
     const updatedSites = await refreshSites();
     if (!isActive && site.site_id === siteContextRef.current) {
-      const nextSite = updatedSites.find((candidate) => candidate.is_active);
+      const nextSite = updatedSites.find((candidate) => candidate.is_active && !candidate.is_deleted);
       switchSite(nextSite?.site_id || "NONE");
     }
   }, [refreshSites, switchSite]);

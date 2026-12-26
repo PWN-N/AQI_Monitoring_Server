@@ -13,7 +13,6 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
   const [credentialForm, setCredentialForm] = useState({ cidco_api_url: "", public_site_id: "", cidco_api_key: "" });
   const [credentialSaving, setCredentialSaving] = useState(false);
   const [devicesBySite, setDevicesBySite] = useState({});
-  const [copiedId, setCopiedId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -32,16 +31,6 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
 
     return () => { cancelled = true; };
   }, [sites]);
-
-  async function copyIdentifier(value) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedId(value);
-      window.setTimeout(() => setCopiedId((current) => current === value ? "" : current), 1400);
-    } catch {
-      setFormError("Copy failed. Select the ID and copy it manually.");
-    }
-  }
 
   function clearSiteForm() {
     setForm({ site_id: "", name: "", location: "", description: "", cidco_api_url: "", public_site_id: "", cidco_api_key: "" });
@@ -165,6 +154,28 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
     }
   }
 
+  async function archiveSite(site) {
+    const confirmed = window.confirm(
+      `Delete (archive) ${site.name} (${site.site_id})?\n\nThe site will no longer accept new readings or be available for normal site operations. Historical CSV readings, SQLite records, CIDCO submission history, queued records, and credentials will be preserved.`
+    );
+    if (!confirmed) return;
+
+    setFormError("");
+    setMessage("");
+    try {
+      const response = await fetch(`${API_URL}/${site.id}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to archive site.");
+      setMessage(`${site.name} (${site.site_id}) was archived. Its history and credentials were preserved.`);
+      await onStatusChanged(site, false);
+    } catch (err) {
+      setFormError(err.message);
+    }
+  }
+
   return (
     <div className="page-content">
       <section className="page-heading">
@@ -193,9 +204,9 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
             <label className="site-description-field">Description (optional)<textarea rows="3" maxLength={500} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
             <div className="site-form-status"><span>Status</span><strong>Active on registration</strong></div>
             <div className="site-form-section-heading"><h3>CIDCO API Configuration (Optional)</h3><p>You can skip this step and configure CIDCO credentials later.</p><small>Provide the API URL, Public Site ID, and API key together to configure this site now.</small></div>
-            <label>CIDCO API URL<input type="url" maxLength={2048} value={form.cidco_api_url} onChange={(event) => setForm({ ...form, cidco_api_url: event.target.value })} /></label>
-            <label>Public Site ID<input maxLength={200} value={form.public_site_id} onChange={(event) => setForm({ ...form, public_site_id: event.target.value })} /></label>
-            <label className="site-description-field">CIDCO API key (optional)<input type="password" autoComplete="new-password" maxLength={4096} value={form.cidco_api_key} onChange={(event) => setForm({ ...form, cidco_api_key: event.target.value })} /></label>
+            <label>CIDCO API URL<input type="url" maxLength={2048} placeholder="https://api.example.gov/endpoint" value={form.cidco_api_url} onChange={(event) => setForm({ ...form, cidco_api_url: event.target.value })} /></label>
+            <label>Public Site ID<input maxLength={200} placeholder="Enter public site ID" value={form.public_site_id} onChange={(event) => setForm({ ...form, public_site_id: event.target.value })} /></label>
+            <label className="site-description-field">CIDCO API key (optional)<input type="password" autoComplete="new-password" maxLength={4096} placeholder="Enter to add credentials" value={form.cidco_api_key} onChange={(event) => setForm({ ...form, cidco_api_key: event.target.value })} /></label>
             <div className="site-form-actions"><button className="button button-primary" disabled={saving}>{saving ? "Registering..." : "Register site"}</button></div>
           </form>
         </section>
@@ -210,9 +221,9 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
           <div className="credential-status-line">Credential status: <strong>{credentialStatus || "Checking..."}</strong></div>
           <p className="credential-help">Enter all three fields to add or replace this site’s credentials. The existing key is never displayed. Leave this form unused to keep current credentials unchanged.</p>
           <form className="site-form" onSubmit={saveCredentials}>
-            <label>CIDCO API URL<input type="url" maxLength={2048} required value={credentialForm.cidco_api_url} onChange={(event) => setCredentialForm({ ...credentialForm, cidco_api_url: event.target.value })} /></label>
-            <label>Public Site ID<input maxLength={200} required value={credentialForm.public_site_id} onChange={(event) => setCredentialForm({ ...credentialForm, public_site_id: event.target.value })} /></label>
-            <label className="site-description-field">CIDCO API key<input type="password" autoComplete="new-password" maxLength={4096} required value={credentialForm.cidco_api_key} onChange={(event) => setCredentialForm({ ...credentialForm, cidco_api_key: event.target.value })} /></label>
+            <label>CIDCO API URL<input type="url" maxLength={2048} required placeholder="https://api.example.gov/endpoint" value={credentialForm.cidco_api_url} onChange={(event) => setCredentialForm({ ...credentialForm, cidco_api_url: event.target.value })} /></label>
+            <label>Public Site ID<input maxLength={200} required placeholder="Enter public site ID" value={credentialForm.public_site_id} onChange={(event) => setCredentialForm({ ...credentialForm, public_site_id: event.target.value })} /></label>
+            <label className="site-description-field">CIDCO API key<input type="password" autoComplete="new-password" maxLength={4096} required placeholder="Enter to add or replace credentials" value={credentialForm.cidco_api_key} onChange={(event) => setCredentialForm({ ...credentialForm, cidco_api_key: event.target.value })} /></label>
             <div className="site-form-actions"><button className="button button-primary" disabled={credentialSaving}>{credentialSaving ? "Saving..." : "Save per-site credentials"}</button></div>
           </form>
         </section>
@@ -233,16 +244,19 @@ export default function SiteManagement({ sites, loading, error, onRefresh, onCre
                 return (
                 <tr key={site.id}>
                   <td><strong>{site.name}</strong>{site.description && <small>{site.description}</small>}</td>
-                  <td><span className="copyable-id"><code className="site-id-value" title="Site ID">{site.site_id}</code><button type="button" className="copy-id-button" aria-label={`Copy site ID ${site.site_id}`} title={`Copy ${site.site_id}`} onClick={() => void copyIdentifier(site.site_id)}>{copiedId === site.site_id ? "Copied" : <span aria-hidden="true">▢</span>}</button></span></td>
+                  <td><span className="site-id-value">{site.site_id}</span></td>
                   <td>{site.location || "—"}</td>
-                  <td><span className={`site-status ${site.is_active ? "active" : "inactive"}`}>{site.is_active ? "Active" : "Inactive"}</span></td>
-                  <td>{!Object.hasOwn(devicesBySite, site.id) ? "Loading devices..." : siteDevices.length === 0 ? "No devices registered" : <ul className="site-device-list">{siteDevices.map((device) => <li key={device.id}><span className="copyable-id"><code className="site-id-value" title="Device ID">{device.device_id}</code><button type="button" className="copy-id-button" aria-label={`Copy device ID ${device.device_id}`} title={`Copy ${device.device_id}`} onClick={() => void copyIdentifier(device.device_id)}>{copiedId === device.device_id ? "Copied" : <span aria-hidden="true">▢</span>}</button></span><span className={`device-status ${device.is_active ? "active" : "inactive"}`}>{device.is_active ? "Active" : "Inactive"}</span></li>)}</ul>}</td>
+                  <td><span className={`site-status ${site.is_deleted ? "deleted" : site.is_active ? "active" : "inactive"}`}>{site.is_deleted ? "Archived" : site.is_active ? "Active" : "Inactive"}</span></td>
+                  <td>{!Object.hasOwn(devicesBySite, site.id) ? "Loading devices..." : siteDevices.length === 0 ? "No devices registered" : <ul className="site-device-list">{siteDevices.map((device) => <li key={device.id}><span className="site-id-value">{device.device_id}</span><span className={`device-status ${device.is_active ? "active" : "inactive"}`}>{device.is_active ? "Active" : "Inactive"}</span></li>)}</ul>}</td>
                   <td>{site.device_count ?? siteDevices.length}</td>
                   <td>{latestSeen ? new Date(latestSeen).toLocaleString() : "—"}</td>
                   <td className="site-row-actions">
-                    {site.is_active && <button className="button button-secondary" onClick={() => onSelectSite(site.site_id)}>{selectedSiteId === site.site_id ? "Selected" : "Switch to site"}</button>}
-                    <button className="button button-secondary" onClick={() => void openCredentialForm(site)}>Configure CIDCO</button>
-                    <button className="button button-secondary" onClick={() => void changeStatus(site, !site.is_active)}>{site.is_active ? "Deactivate" : "Reactivate"}</button>
+                    {!site.is_deleted && <>
+                      {site.is_active && <button className="button button-secondary" onClick={() => onSelectSite(site.site_id)}>{selectedSiteId === site.site_id ? "Selected" : "Switch to site"}</button>}
+                      <button className="button button-secondary" onClick={() => void openCredentialForm(site)}>Configure CIDCO</button>
+                      <button className="button button-secondary" onClick={() => void changeStatus(site, !site.is_active)}>{site.is_active ? "Deactivate" : "Reactivate"}</button>
+                    </>}
+                    <button className={site.is_deleted ? "button button-secondary" : "button button-danger"} disabled={site.is_deleted} onClick={() => void archiveSite(site)}>{site.is_deleted ? "Archived" : "Delete site"}</button>
                   </td>
                 </tr>
                 );
