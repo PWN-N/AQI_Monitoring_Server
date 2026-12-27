@@ -1,5 +1,6 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 const API_URL = "/api/sites";
 
@@ -14,6 +15,212 @@ const DEFAULT_FORM = {
   public_site_id: "",
   cidco_api_key: ""
 };
+
+function SiteActionIcon({ name, size = 15 }) {
+  const paths = {
+    arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+    settings: (
+      <>
+        <path d="M12 8.25a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5Z" />
+        <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+      </>
+    ),
+    more: (
+      <>
+        <circle cx="5" cy="12" r="1" />
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="19" cy="12" r="1" />
+      </>
+    ),
+    archive: (
+      <>
+        <path d="M4 7h16v13H4zM3 4h18v3H3zM9 11h6" />
+      </>
+    ),
+    activate: <path d="m5 12 4 4L19 6" />,
+    deactivate: <path d="M5 12h14" />
+  };
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
+function SiteActionsMenu({ site, onChangeStatus, onArchive }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const focusLastItemRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+
+    const placeMenu = () => {
+      const trigger = triggerRef.current?.getBoundingClientRect();
+      const menu = menuRef.current;
+      if (!trigger || !menu) return;
+
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      const left = Math.max(
+        8,
+        Math.min(trigger.right - width, window.innerWidth - width - 8)
+      );
+      const below = trigger.bottom + 6;
+      const top = below + height <= window.innerHeight - 8
+        ? below
+        : Math.max(8, trigger.top - height - 6);
+
+      menu.style.top = `${top}px`;
+      menu.style.left = `${left}px`;
+    };
+
+    placeMenu();
+    window.addEventListener("resize", placeMenu);
+    window.addEventListener("scroll", placeMenu, true);
+    return () => {
+      window.removeEventListener("resize", placeMenu);
+      window.removeEventListener("scroll", placeMenu, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const closeOnOutsidePointer = (event) => {
+      if (
+        !triggerRef.current?.contains(event.target) &&
+        !menuRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const closeWhenFocusLeaves = (event) => {
+      if (
+        !triggerRef.current?.contains(event.target) &&
+        !menuRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    document.addEventListener("focusin", closeWhenFocusLeaves);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("focusin", closeWhenFocusLeaves);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const items = menuRef.current?.querySelectorAll("[role='menuitem']");
+    (focusLastItemRef.current ? items?.[items.length - 1] : items?.[0])?.focus();
+    focusLastItemRef.current = false;
+  }, [open]);
+
+  const closeAndRun = (action) => {
+    setOpen(false);
+    triggerRef.current?.focus();
+    action();
+  };
+
+  const menu = open && createPortal(
+    <div
+      className="site-actions-menu"
+      role="menu"
+      aria-label={`Actions for ${site.name}`}
+      ref={menuRef}
+      style={{ top: 0, left: 0 }}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        const items = Array.from(
+          menuRef.current?.querySelectorAll("[role='menuitem']") || []
+        );
+        const currentIndex = items.indexOf(document.activeElement);
+        let nextIndex;
+
+        if (event.key === "ArrowDown") nextIndex = (currentIndex + 1) % items.length;
+        if (event.key === "ArrowUp") nextIndex = (currentIndex - 1 + items.length) % items.length;
+        if (event.key === "Home") nextIndex = 0;
+        if (event.key === "End") nextIndex = items.length - 1;
+
+        if (nextIndex !== undefined) {
+          event.preventDefault();
+          items[nextIndex]?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => closeAndRun(() => onChangeStatus(site, !site.is_active))}
+      >
+        <SiteActionIcon name={site.is_active ? "deactivate" : "activate"} />
+        {site.is_active ? "Deactivate" : "Activate"}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="site-actions-menu-danger"
+        onClick={() => closeAndRun(() => onArchive(site))}
+      >
+        <SiteActionIcon name="archive" />
+        Archive site
+      </button>
+    </div>,
+    document.body
+  );
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="site-action-more"
+        aria-label={`More actions for ${site.name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((wasOpen) => !wasOpen);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            focusLastItemRef.current = event.key === "ArrowUp";
+            setOpen(true);
+          }
+        }}
+      >
+        <SiteActionIcon name="more" size={17} />
+      </button>
+      {menu}
+    </>
+  );
+}
 
 export default function SiteManagement({
   sites,
@@ -47,7 +254,6 @@ export default function SiteManagement({
     let cancelled = false;
 
     if (sites.length === 0) {
-      setDevicesBySite({});
       return () => {
         cancelled = true;
       };
@@ -896,65 +1102,54 @@ export default function SiteManagement({
                       </td>
 
                       <td className="site-row-actions">
-                        {!site.is_deleted && (
-                          <>
-                            {site.is_active && (
-                              <button
-                                className="button button-secondary"
-                                onClick={() =>
-                                  onSelectSite(site.site_id)
-                                }
-                              >
-                                {selectedSiteId === site.site_id
-                                  ? "Selected"
-                                  : "Switch to site"}
-                              </button>
-                            )}
+                        <div className="site-actions">
+                          {site.is_deleted ? (
+                            <span className="site-archived-label">Archived</span>
+                          ) : (
+                            <>
+                              {site.is_active && (
+                                <button
+                                  type="button"
+                                  className="site-action-button site-action-primary"
+                                  disabled={selectedSiteId === site.site_id}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onSelectSite(site.site_id);
+                                  }}
+                                >
+                                  <SiteActionIcon name="arrow" />
+                                  {selectedSiteId === site.site_id
+                                    ? "Selected"
+                                    : "Switch to site"}
+                                </button>
+                              )}
 
-                            {authority === "CIDCO" ? (
-                              <button
-                                className="button button-secondary"
-                                onClick={() =>
-                                  void openCredentialForm(site)
-                                }
-                              >
-                                Configure CIDCO
-                              </button>
-                            ) : (
-                              <span className="credential-help">
-                                NMMC setup pending
-                              </span>
-                            )}
+                              {authority === "CIDCO" ? (
+                                <button
+                                  type="button"
+                                  className="site-action-button site-action-secondary"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void openCredentialForm(site);
+                                  }}
+                                >
+                                  <SiteActionIcon name="settings" />
+                                  Configure CIDCO
+                                </button>
+                              ) : (
+                                <span className="site-action-pending">
+                                  NMMC setup pending
+                                </span>
+                              )}
 
-                            <button
-                              className="button button-secondary"
-                              onClick={() =>
-                                void changeStatus(
-                                  site,
-                                  !site.is_active
-                                )
-                              }
-                            >
-                              {site.is_active
-                                ? "Deactivate"
-                                : "Reactivate"}
-                            </button>
-                          </>
-                        )}
-
-                        <button
-                          className={
-                            site.is_deleted
-                              ? "button button-secondary"
-                              : "button button-danger"
-                          }
-                          disabled={site.is_deleted}
-                          onClick={() => void archiveSite(site)}
-                        >
-                          {site.is_deleted
-                            ? "Archived"
-                            : "Delete site"}
-                        </button>
+                              <SiteActionsMenu
+                                site={site}
+                                onChangeStatus={changeStatus}
+                                onArchive={archiveSite}
+                              />
+                            </>
+                          )}
+                        </div>
                       </td>
 
                     </tr>
