@@ -23,6 +23,13 @@ const CSV_COLUMNS = [
     "pm10",
     "temperature",
     "humidity",
+    "received_at",
+    "SITE",
+    "LONGITUDE",
+    "LATITUDE"
+];
+const INTERMEDIATE_CSV_COLUMNS = [
+    ...CSV_COLUMNS.slice(0, 8),
     "SITE",
     "LONGITUDE",
     "LATITUDE",
@@ -123,22 +130,105 @@ function normalizeReading(record) {
     };
 }
 
+function isTimestamp(value) {
+    return typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+}
+
+function parseCsvContent(content) {
+    if (!content.trim()) {
+        return { records: [], needsNormalization: false };
+    }
+
+    const rows = parse(content, {
+        relax_column_count: true,
+        skip_empty_lines: true,
+        trim: true
+    });
+
+    if (rows.length === 0) {
+        return { records: [], needsNormalization: false };
+    }
+
+    const header = rows.shift().map(column => String(column));
+    const missingColumns = CSV_COLUMNS.filter(column => !header.includes(column));
+    const records = rows.map(row => {
+        const record = {};
+
+        header.forEach((column, index) => {
+            if (CSV_COLUMNS.includes(column)) {
+                record[column] = row[index] ?? "";
+            }
+        });
+
+        // Older files have received_at as their ninth column. Some files were
+        // appended using the intermediate 12-column order with metadata before
+        // received_at despite retaining the old nine-column header.
+        const hasOldHeader = header.length === 9 &&
+            header.every((column, index) => column === CSV_COLUMNS[index]);
+        const hasIntermediateHeader = header.length === INTERMEDIATE_CSV_COLUMNS.length &&
+            header.every((column, index) => column === INTERMEDIATE_CSV_COLUMNS[index]);
+        const hasIntermediateRow = hasOldHeader && row.length > 9 &&
+            !isTimestamp(row[8]);
+
+        if (hasIntermediateRow) {
+            record.SITE = row[8] ?? "";
+            record.LONGITUDE = row[9] ?? "";
+            record.LATITUDE = row[10] ?? "";
+            record.received_at = row[11] ?? "";
+        } else if (hasIntermediateHeader && row.length === 9) {
+            record.SITE = "";
+            record.LONGITUDE = "";
+            record.LATITUDE = "";
+            record.received_at = row[8] ?? "";
+        } else {
+            row.slice(header.length).forEach((value, index) => {
+                const column = missingColumns[index];
+                if (column) record[column] = value;
+            });
+        }
+
+        for (const column of CSV_COLUMNS) {
+            record[column] ??= "";
+        }
+
+        return record;
+    });
+
+    return {
+        records,
+        needsNormalization: header.length !== CSV_COLUMNS.length ||
+            header.some((column, index) => column !== CSV_COLUMNS[index]) ||
+            rows.some(row => row.length !== CSV_COLUMNS.length)
+    };
+}
+
 function readCsvFile(filePath) {
     if (!fs.existsSync(filePath)) {
         return [];
     }
 
-    const content = fs.readFileSync(filePath, "utf8");
+    return parseCsvContent(fs.readFileSync(filePath, "utf8")).records;
+}
 
-    if (!content.trim()) {
-        return [];
+function normalizeSiteDailyCsvFiles() {
+    for (const file of getAllSiteCsvFiles()) {
+        const content = fs.readFileSync(file.path, "utf8");
+        const parsed = parseCsvContent(content);
+
+        if (!parsed.needsNormalization) {
+            continue;
+        }
+
+        const rows = parsed.records.map(record =>
+            CSV_COLUMNS.map(column => record[column] ?? "")
+        );
+        const normalizedContent = stringify([CSV_COLUMNS, ...rows]);
+        const temporaryPath = `${file.path}.normalizing`;
+
+        fs.writeFileSync(temporaryPath, normalizedContent, "utf8");
+        fs.renameSync(temporaryPath, file.path);
     }
-
-    return parse(content, {
-        columns: true,
-        skip_empty_lines: true,
-        trim: true
-    });
 }
 
 function getSiteDirectories() {
@@ -185,7 +275,7 @@ function getAllSiteCsvFiles() {
 // A stable representation prevents duplicate migration rows
 // if migration is interrupted and run again.
 function getRecordSignature(record) {
-    return CSV_COLUMNS.map(column => record[column] ?? "").join("|");
+    return JSON.stringify(CSV_COLUMNS.map(column => record[column] ?? ""));
 }
 
 function migrateLegacyDailyCsvFiles() {
@@ -304,6 +394,7 @@ function initializeCsvStorage() {
     fs.mkdirSync(EXPORTS_DIR, { recursive: true });
 
     migrateLegacyDailyCsvFiles();
+    normalizeSiteDailyCsvFiles();
     enforceRetention();
 
     console.log("Multi-site CSV storage initialized.");
@@ -335,10 +426,10 @@ function saveReading(reading) {
         reading.pm10,
         reading.temperature ?? "",
         reading.humidity ?? "",
+        new Date().toISOString(),
         reading.SITE ?? "",
         reading.LONGITUDE ?? "",
-        reading.LATITUDE ?? "",
-        new Date().toISOString()
+        reading.LATITUDE ?? ""
     ];
 
     fs.appendFileSync(

@@ -832,9 +832,10 @@ test("mixed CIDCO and NMMC authorities preserve per-site dispatch and pending st
     assert.equal(outbound.filter(item => item.publicSiteId === "PUBLIC_B").length, 0);
 });
 
-test("new PM-only firmware payload validates and persists by wildcard topic site", () => {
+test("new PM-only firmware payload validates and persists by wildcard topic site", async () => {
     resetFixtureState();
-    const payload = { site_id: "SITE_A", device_id: "DEVICE_A", SITE: "Construction Site A", LONGITUDE: 72.8777, LATITUDE: 19.076, timestamp: "2026-12-27T09:00:00Z", pm25: 35.5, pm10: 68 };
+    const siteName = 'Construction Site, Phase "North"';
+    const payload = { site_id: "SITE_A", device_id: "DEVICE_A", SITE: siteName, LONGITUDE: 72.8777, LATITUDE: 19.076, timestamp: "2026-12-27T09:00:00Z", pm25: 35.5, pm10: 68 };
     assert.equal(validateSensorData(payload).valid, true);
     for (const siteId of ["SITE_A", "SITE_B"]) {
         assert.equal(extractSiteIdFromTopic(`airquality/${siteId}/sensors`), siteId);
@@ -848,9 +849,34 @@ test("new PM-only firmware payload validates and persists by wildcard topic site
     assert.equal(saved.pm25, 35.5);
     assert.equal(saved.LONGITUDE, 72.8777);
     assert.equal(saved.LATITUDE, 19.076);
+    const dailyResponse = await responseJson(await request("/api/readings/daily?date=2026-12-27&site_id=SITE_A", "admin"));
+    const apiSaved = dailyResponse.readings.find(item => item.timestamp === payload.timestamp);
+    assert.equal(apiSaved.SITE, siteName);
+    assert.equal(apiSaved.LONGITUDE, payload.LONGITUDE);
+    assert.equal(apiSaved.LATITUDE, payload.LATITUDE);
+
+    const historicalPath = path.join(readingsDir, "sites", "SITE_A", "2026-12-26.csv");
+    fs.mkdirSync(path.dirname(historicalPath), { recursive: true });
+    fs.writeFileSync(
+        historicalPath,
+        "site_id,device_id,timestamp,aqi,pm25,pm10,temperature,humidity,received_at\n" +
+        "SITE_A,DEVICE_A,2026-12-26T09:00:00.000Z,44,14,25,24,48,2026-12-26T09:01:00.000Z\n",
+        "utf8"
+    );
+    initializeCsvStorage();
+    const migratedApiResponse = await responseJson(await request("/api/readings/daily?date=2026-12-26&site_id=SITE_A", "admin"));
+    assert.equal(migratedApiResponse.readings.length, 1);
+    assert.equal(migratedApiResponse.readings[0].pm25, 14);
+    assert.equal(migratedApiResponse.readings[0].SITE, null);
+    assert.equal(migratedApiResponse.readings[0].LONGITUDE, null);
+    assert.equal(migratedApiResponse.readings[0].LATITUDE, null);
+
     assert.equal(getDailyReadings("2026-12-27", "SITE_B").some(item => item.timestamp === payload.timestamp), false);
     assert.equal(validateSensorData({ ...payload, LONGITUDE: 181 }).valid, false);
     assert.equal(validateSensorData({ ...payload, LATITUDE: -91 }).valid, false);
+    assert.equal(validateSensorData({ ...payload, LONGITUDE: "72.8777" }).valid, false);
+    assert.equal(validateSensorData({ ...payload, LATITUDE: "19.076" }).valid, false);
+    assert.equal(validateSensorData({ ...payload, SITE: null, LONGITUDE: null, LATITUDE: null }).valid, true);
     assert.equal(validateSensorData({ ...payload, timestamp: "bad" }).valid, false);
     assert.equal(validateSensorData({ ...payload, pm25: -1 }).valid, false);
     assert.equal(validateSensorData({ ...payload, pm10: undefined }).valid, false);
@@ -879,7 +905,7 @@ test("frontend build and source expose the requested role controls", async () =>
     assert.match(siteSource, /SITE NAME/);
     assert.match(siteSource, /SITE ID/);
     assert.match(siteSource, /DEVICE IDs/);
-    assert.match(siteSource, /DEVICE COUNT/);
+    assert.doesNotMatch(siteSource, /DEVICE COUNT/);
     assert.match(siteSource, /No devices registered/);
     assert.doesNotMatch(siteSource, /copyIdentifier|copy-id-button/);
     assert.match(siteSource, /method: "DELETE"/);
@@ -887,7 +913,9 @@ test("frontend build and source expose the requested role controls", async () =>
     assert.match(siteSource, /site\.is_deleted\s*\? "Archived"\s*:\s*site\.is_active/);
     assert.match(cssSource, /\.button-danger/);
     assert.match(cssSource, /background: var\(--white\)/);
-    assert.match(cssSource, /\.site-row-actions[\s\S]*?flex-direction: column/);
+    assert.match(siteSource, /className="site-actions"/);
+    assert.match(siteSource, /className="site-actions-menu"/);
+    assert.match(cssSource, /\.site-row-actions\s*\{[\s\S]*?width: 292px/);
     assert.match(siteSource, /CIDCO API Configuration \(Optional\)/);
     assert.match(siteSource, /const hasCredentialInput = isCidco && Boolean\(/);
     assert.match(siteSource, /hasCredentialInput &&/);
@@ -895,7 +923,7 @@ test("frontend build and source expose the requested role controls", async () =>
     assert.match(siteSource, /You can leave all three blank and configure them later\./);
     assert.match(siteSource, /The site was created, but CIDCO credentials were not saved/);
     assert.match(siteSource, /Deactivate/);
-    assert.match(siteSource, /Reactivate/);
+    assert.match(siteSource, /site\.is_active \? "Deactivate" : "Activate"/);
     assert.match(mqttSource, /airquality\/\+\/sensors/);
     assert.match(mqttSource, /validateRegisteredDevice/);
     assert.match(mqttSource, /reading\.site_id !== topicSiteId/);

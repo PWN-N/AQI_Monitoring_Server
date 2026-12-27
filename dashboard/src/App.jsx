@@ -260,11 +260,19 @@ function Dashboard({ user, onLogout }) {
         { credentials: "same-origin" }
       );
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error("Could not retrieve sensor readings.");
+        const message = data.message ||
+          `Could not retrieve sensor readings (HTTP ${response.status}).`;
+        console.error("Daily readings request failed:", {
+          status: response.status,
+          date,
+          siteId: requestedSite,
+          message
+        });
+        throw new Error(message);
       }
 
-      const data = await response.json();
       if (siteContextRef.current !== requestedSite) return;
       setReadings(data.readings || []);
 

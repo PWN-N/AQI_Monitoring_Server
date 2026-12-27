@@ -93,6 +93,11 @@ function extractSiteIdFromTopic(topic) {
 }
 
 function processIncomingReading(topic, message) {
+    console.log("[MQTT] Message received:", {
+        topic,
+        bytes: message.length
+    });
+
     let reading;
 
     try {
@@ -109,6 +114,26 @@ function processIncomingReading(topic, message) {
         console.warn("[MQTT] Rejected unexpected topic:", topic);
         return;
     }
+
+    if (
+        reading === null ||
+        typeof reading !== "object" ||
+        Array.isArray(reading)
+    ) {
+        console.warn("[MQTT] Rejected non-object sensor payload:", {
+            topicSiteId
+        });
+        return;
+    }
+
+    console.log("[MQTT] Sensor payload identified:", {
+        topicSiteId,
+        payloadSiteId: reading.site_id || null,
+        deviceId: reading.device_id || null,
+        hasSiteMetadata: typeof reading.SITE === "string" && Boolean(reading.SITE.trim()),
+        hasLongitude: typeof reading.LONGITUDE === "number",
+        hasLatitude: typeof reading.LATITUDE === "number"
+    });
 
     // 2. Ensure the payload belongs to the topic's site.
     if (reading.site_id !== topicSiteId) {

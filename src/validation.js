@@ -113,11 +113,11 @@ function validateSensorData(data) {
     if (data.humidity !== undefined && data.humidity !== null && (typeof data.humidity !== "number" || !Number.isFinite(data.humidity) || data.humidity < 0 || data.humidity > 100)) {
         errors.push("humidity must be between 0 and 100");
     }
-    if (data.SITE !== undefined && (typeof data.SITE !== "string" || !data.SITE.trim() || data.SITE.length > 200)) {
+    if (data.SITE !== undefined && data.SITE !== null && data.SITE !== "" && (typeof data.SITE !== "string" || !data.SITE.trim() || data.SITE.length > 200)) {
         errors.push("SITE must be a non-empty site name");
     }
     for (const [field, min, max] of [["LONGITUDE", -180, 180], ["LATITUDE", -90, 90]]) {
-        if (data[field] !== undefined && (typeof data[field] !== "number" || !Number.isFinite(data[field]) || data[field] < min || data[field] > max)) {
+        if (data[field] !== undefined && data[field] !== null && data[field] !== "" && (typeof data[field] !== "number" || !Number.isFinite(data[field]) || data[field] < min || data[field] > max)) {
             errors.push(`${field} must be a valid coordinate between ${min} and ${max}`);
         }
     }
