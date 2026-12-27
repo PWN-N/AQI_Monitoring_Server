@@ -1,6 +1,5 @@
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
 
 const API_URL = "/api/sites";
 
@@ -22,25 +21,13 @@ function SiteActionIcon({ name, size = 15 }) {
     settings: (
       <>
         <path d="M12 8.25a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5Z" />
-        <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+        <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l-1.42-1.42m11.3-11.3-1.42-1.42" />
       </>
     ),
-    more: (
-      <>
-        <circle cx="5" cy="12" r="1" />
-        <circle cx="12" cy="12" r="1" />
-        <circle cx="19" cy="12" r="1" />
-      </>
-    ),
-    archive: (
-      <>
-        <path d="M4 7h16v13H4zM3 4h18v3H3zM9 11h6" />
-      </>
-    ),
-    activate: <path d="m5 12 4 4L19 6" />,
-    deactivate: <path d="M5 12h14" />
+    delete: (
+      <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
+    )
   };
-
   return (
     <svg
       width={size}
@@ -59,176 +46,13 @@ function SiteActionIcon({ name, size = 15 }) {
   );
 }
 
-function SiteActionsMenu({ site, onChangeStatus, onArchive }) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef(null);
-  const menuRef = useRef(null);
-  const focusLastItemRef = useRef(false);
-
-  useLayoutEffect(() => {
-    if (!open) return undefined;
-
-    const placeMenu = () => {
-      const trigger = triggerRef.current?.getBoundingClientRect();
-      const menu = menuRef.current;
-      if (!trigger || !menu) return;
-
-      const width = menu.offsetWidth;
-      const height = menu.offsetHeight;
-      const left = Math.max(
-        8,
-        Math.min(trigger.right - width, window.innerWidth - width - 8)
-      );
-      const below = trigger.bottom + 6;
-      const top = below + height <= window.innerHeight - 8
-        ? below
-        : Math.max(8, trigger.top - height - 6);
-
-      menu.style.top = `${top}px`;
-      menu.style.left = `${left}px`;
-    };
-
-    placeMenu();
-    window.addEventListener("resize", placeMenu);
-    window.addEventListener("scroll", placeMenu, true);
-    return () => {
-      window.removeEventListener("resize", placeMenu);
-      window.removeEventListener("scroll", placeMenu, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-
-    const closeOnOutsidePointer = (event) => {
-      if (
-        !triggerRef.current?.contains(event.target) &&
-        !menuRef.current?.contains(event.target)
-      ) {
-        setOpen(false);
-      }
-    };
-    const closeOnEscape = (event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    const closeWhenFocusLeaves = (event) => {
-      if (
-        !triggerRef.current?.contains(event.target) &&
-        !menuRef.current?.contains(event.target)
-      ) {
-        setOpen(false);
-      }
-    };
-
-    document.addEventListener("pointerdown", closeOnOutsidePointer);
-    document.addEventListener("keydown", closeOnEscape);
-    document.addEventListener("focusin", closeWhenFocusLeaves);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsidePointer);
-      document.removeEventListener("keydown", closeOnEscape);
-      document.removeEventListener("focusin", closeWhenFocusLeaves);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const items = menuRef.current?.querySelectorAll("[role='menuitem']");
-    (focusLastItemRef.current ? items?.[items.length - 1] : items?.[0])?.focus();
-    focusLastItemRef.current = false;
-  }, [open]);
-
-  const closeAndRun = (action) => {
-    setOpen(false);
-    triggerRef.current?.focus();
-    action();
-  };
-
-  const menu = open && createPortal(
-    <div
-      className="site-actions-menu"
-      role="menu"
-      aria-label={`Actions for ${site.name}`}
-      ref={menuRef}
-      style={{ top: 0, left: 0 }}
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        const items = Array.from(
-          menuRef.current?.querySelectorAll("[role='menuitem']") || []
-        );
-        const currentIndex = items.indexOf(document.activeElement);
-        let nextIndex;
-
-        if (event.key === "ArrowDown") nextIndex = (currentIndex + 1) % items.length;
-        if (event.key === "ArrowUp") nextIndex = (currentIndex - 1 + items.length) % items.length;
-        if (event.key === "Home") nextIndex = 0;
-        if (event.key === "End") nextIndex = items.length - 1;
-
-        if (nextIndex !== undefined) {
-          event.preventDefault();
-          items[nextIndex]?.focus();
-        }
-      }}
-    >
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => closeAndRun(() => onChangeStatus(site, !site.is_active))}
-      >
-        <SiteActionIcon name={site.is_active ? "deactivate" : "activate"} />
-        {site.is_active ? "Deactivate" : "Activate"}
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="site-actions-menu-danger"
-        onClick={() => closeAndRun(() => onArchive(site))}
-      >
-        <SiteActionIcon name="archive" />
-        Archive site
-      </button>
-    </div>,
-    document.body
-  );
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="site-action-more"
-        aria-label={`More actions for ${site.name}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen((wasOpen) => !wasOpen);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            focusLastItemRef.current = event.key === "ArrowUp";
-            setOpen(true);
-          }
-        }}
-      >
-        <SiteActionIcon name="more" size={17} />
-      </button>
-      {menu}
-    </>
-  );
-}
-
 export default function SiteManagement({
   sites,
   loading,
   error,
   onRefresh,
   onCreated,
-  onStatusChanged,
+  onDeleted,
   selectedSiteId,
   onSelectSite
 }) {
@@ -532,85 +356,30 @@ export default function SiteManagement({
     }
   }
 
-  async function changeStatus(site, isActive) {
-    if (!isActive) {
-      const confirmed = window.confirm(
-        `Deactivate ${site.name} (${site.site_id})?\n\nIt will no longer be active or available for normal dashboard access. Historical readings, CSV files, queues, submission records, and credentials will be preserved.`
-      );
-
-      if (!confirmed) return;
-    }
-
-    setFormError("");
-    setMessage("");
-
-    try {
-      const response = await fetch(
-        `${API_URL}/${site.id}/status`,
-        {
-          method: "PATCH",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            is_active: isActive
-          })
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          data.message || "Unable to update site status."
-        );
-      }
-
-      setMessage(
-        `${site.name} is now ${isActive ? "active" : "inactive"}.`
-      );
-
-      await onStatusChanged(site, isActive);
-
-    } catch (err) {
-      setFormError(err.message);
-    }
-  }
-
-  async function archiveSite(site) {
+  async function permanentlyDeleteSite(site) {
     const confirmed = window.confirm(
-      `Delete (archive) ${site.name} (${site.site_id})?\n\nThe site will no longer accept new readings or be available for normal site operations. Historical CSV readings, SQLite records, government submission history, queued records, and credentials will be preserved.`
+      `Permanently delete this site?\n\nThis action cannot be undone. The site, its registered devices, associated sensor readings, and site-specific configuration will be permanently deleted.\n\n${site.name} (${site.site_id})`
     );
-
     if (!confirmed) return;
 
     setFormError("");
     setMessage("");
-
     try {
-      const response = await fetch(
-        `${API_URL}/${site.id}`,
-        {
-          method: "DELETE",
-          credentials: "same-origin"
-        }
-      );
-
+      const response = await fetch(`${API_URL}/${site.id}`, {
+        method: "DELETE",
+        credentials: "same-origin"
+      });
       const data = await response.json();
-
       if (!response.ok) {
-        throw new Error(
-          data.message || "Unable to archive site."
-        );
+        throw new Error(data.message || "Unable to delete site.");
       }
-
-      setMessage(
-        `${site.name} (${site.site_id}) was archived. Its history and credentials were preserved.`
-      );
-
-      await onStatusChanged(site, false);
-
+      setMessage(`${site.name} (${site.site_id}) was permanently deleted.`);
+      setDevicesBySite(current => {
+        const next = { ...current };
+        delete next[site.id];
+        return next;
+      });
+      await onDeleted(site);
     } catch (err) {
       setFormError(err.message);
     }
@@ -624,8 +393,8 @@ export default function SiteManagement({
           <p className="page-eyebrow">ADMINISTRATION</p>
           <h1>Site management</h1>
           <p className="page-description">
-            Register construction sites and manage their active status
-            and government authority.
+            Register construction sites, manage devices, and configure their
+            government authority.
           </p>
         </div>
 
@@ -962,10 +731,7 @@ export default function SiteManagement({
         <div className="panel-heading">
           <div>
             <h2>Registered sites</h2>
-            <p>
-              Site records and device activity. Inactive site data
-              and credentials are retained.
-            </p>
+            <p>Site records and registered device activity.</p>
           </div>
 
           <button
@@ -986,7 +752,6 @@ export default function SiteManagement({
                 <th>SITE ID</th>
                 <th>LOCATION</th>
                 <th>AUTHORITY</th>
-                <th>STATUS</th>
                 <th>DEVICE IDs</th>
                 <th>LAST DEVICE SEEN</th>
                 <th>ACTIONS</th>
@@ -997,13 +762,13 @@ export default function SiteManagement({
 
               {loading ? (
                 <tr>
-                  <td className="table-message" colSpan="8">
+                  <td className="table-message" colSpan="7">
                     Loading sites...
                   </td>
                 </tr>
               ) : sites.length === 0 ? (
                 <tr>
-                  <td className="table-message" colSpan="8">
+                  <td className="table-message" colSpan="7">
                     No sites are registered.
                   </td>
                 </tr>
@@ -1040,24 +805,6 @@ export default function SiteManagement({
 
                       <td>
                         <strong>{authority}</strong>
-                      </td>
-
-                      <td>
-                        <span
-                          className={`site-status ${
-                            site.is_deleted
-                              ? "deleted"
-                              : site.is_active
-                                ? "active"
-                                : "inactive"
-                          }`}
-                        >
-                          {site.is_deleted
-                            ? "Archived"
-                            : site.is_active
-                              ? "Active"
-                              : "Inactive"}
-                        </span>
                       </td>
 
                       <td className="site-device-cell">
@@ -1099,52 +846,48 @@ export default function SiteManagement({
 
                       <td className="site-row-actions">
                         <div className="site-actions">
-                          {site.is_deleted ? (
-                            <span className="site-archived-label">Archived</span>
-                          ) : (
-                            <>
-                              {site.is_active && (
-                                <button
-                                  type="button"
-                                  className="site-action-button site-action-primary"
-                                  disabled={selectedSiteId === site.site_id}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    onSelectSite(site.site_id);
-                                  }}
-                                >
-                                  <SiteActionIcon name="arrow" />
-                                  {selectedSiteId === site.site_id
-                                    ? "Selected"
-                                    : "Switch to site"}
-                                </button>
-                              )}
-
-                              {authority === "CIDCO" ? (
-                                <button
-                                  type="button"
-                                  className="site-action-button site-action-secondary"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void openCredentialForm(site);
-                                  }}
-                                >
-                                  <SiteActionIcon name="settings" />
-                                  Configure CIDCO
-                                </button>
-                              ) : (
-                                <span className="site-action-pending">
-                                  NMMC setup pending
-                                </span>
-                              )}
-
-                              <SiteActionsMenu
-                                site={site}
-                                onChangeStatus={changeStatus}
-                                onArchive={archiveSite}
-                              />
-                            </>
+                          {site.is_active && !site.is_deleted && (
+                            <button
+                              type="button"
+                              className="site-action-button site-action-primary"
+                              disabled={selectedSiteId === site.site_id}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onSelectSite(site.site_id);
+                              }}
+                            >
+                              <SiteActionIcon name="arrow" />
+                              {selectedSiteId === site.site_id ? "Selected" : "Switch to site"}
+                            </button>
                           )}
+
+                          {authority === "CIDCO" && site.is_active && !site.is_deleted ? (
+                            <button
+                              type="button"
+                              className="site-action-button site-action-secondary"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void openCredentialForm(site);
+                              }}
+                            >
+                              <SiteActionIcon name="settings" />
+                              Configure CIDCO
+                            </button>
+                          ) : authority === "NMMC" && site.is_active && !site.is_deleted ? (
+                            <span className="site-action-pending">NMMC setup pending</span>
+                          ) : null}
+
+                          <button
+                            type="button"
+                            className="site-action-button site-action-delete"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void permanentlyDeleteSite(site);
+                            }}
+                          >
+                            <SiteActionIcon name="delete" />
+                            Delete Site
+                          </button>
                         </div>
                       </td>
 

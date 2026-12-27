@@ -1,6 +1,15 @@
 
 const db = require("../auth/database");
 const { normalizeDeviceId, registerDeviceForSite } = require("../devices/deviceService");
+const { removeSiteReadings } = require("../csvStorage");
+const {
+    hasProcessingReadingForSite,
+    removeQueuedReadingsForSite
+} = require("../submissionQueue");
+const {
+    hasProcessingSubmissionForSite,
+    removeSubmissionStatusForSite
+} = require("../csvSubmissionService");
 
 // Validate internal numeric database ID.
 function getSiteId(req) {
@@ -248,6 +257,7 @@ function getAllSites(req, res) {
                 (SELECT d.is_active FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_is_active,
                 (SELECT d.last_seen_at FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS last_seen_at
             FROM sites s
+            WHERE s.is_deleted = 0
             ORDER BY s.created_at DESC
         `).all();
 
@@ -460,85 +470,7 @@ function updateSite(req, res) {
     }
 }
 
-// ACTIVATE / DEACTIVATE SITE
-function updateSiteStatus(req, res) {
-    try {
-        const id = getSiteId(req);
-        const { is_active } = req.body || {};
-
-        if (!id) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid site ID."
-            });
-        }
-
-        if (typeof is_active !== "boolean") {
-            return res.status(400).json({
-                success: false,
-                message: "is_active must be true or false."
-            });
-        }
-
-        const site = db.prepare(`
-            SELECT id, is_active, is_deleted
-            FROM sites
-            WHERE id = ?
-        `).get(id);
-
-        if (!site) {
-            return res.status(404).json({
-                success: false,
-                message: "Site not found."
-            });
-        }
-
-        if (site.is_deleted) {
-            return res.status(409).json({
-                success: false,
-                message: "Archived sites cannot be activated or deactivated."
-            });
-        }
-
-        if (site.is_active === 1 && !is_active) {
-            const activeSiteCount = db.prepare(`
-                SELECT COUNT(*) AS count
-                FROM sites
-                WHERE is_active = 1
-            `).get().count;
-
-            if (activeSiteCount <= 1) {
-                return res.status(409).json({
-                    success: false,
-                    message: "The last active site cannot be deactivated."
-                });
-            }
-        }
-
-        db.prepare(`
-            UPDATE sites
-            SET
-                is_active = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-        `).run(is_active ? 1 : 0, id);
-
-        return res.status(200).json({
-            success: true,
-            message: `Site ${is_active ? "activated" : "deactivated"} successfully.`
-        });
-
-    } catch (error) {
-        console.error("Update site status error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Unable to update site status."
-        });
-    }
-}
-
-// ARCHIVE SITE WITHOUT REMOVING HISTORICAL DATA
+// Permanently remove a site and its site-scoped records.
 function deleteSite(req, res) {
     try {
         const id = getSiteId(req);
@@ -550,11 +482,7 @@ function deleteSite(req, res) {
             });
         }
 
-        const site = db.prepare(`
-            SELECT id, site_id, name, is_deleted
-            FROM sites
-            WHERE id = ?
-        `).get(id);
+        const site = db.prepare("SELECT id, site_id, name FROM sites WHERE id = ?").get(id);
 
         if (!site) {
             return res.status(404).json({
@@ -563,38 +491,48 @@ function deleteSite(req, res) {
             });
         }
 
-        if (site.is_deleted) {
+        if (hasProcessingReadingForSite(site.site_id) || hasProcessingSubmissionForSite(site.site_id)) {
             return res.status(409).json({
                 success: false,
-                message: "Site is already archived."
+                message: "A submission for this site is currently processing. Try deleting the site again shortly."
             });
         }
 
-        db.prepare(`
-            UPDATE sites
-            SET
-                is_deleted = 1,
-                is_active = 0,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND is_deleted = 0
-        `).run(id);
+        const removeRelationalData = db.transaction(() => {
+            db.prepare("DELETE FROM user_devices WHERE device_id IN (SELECT id FROM devices WHERE site_id = ?)").run(id);
+            db.prepare("DELETE FROM devices WHERE site_id = ?").run(id);
+            db.prepare("DELETE FROM site_credentials WHERE site_id = ?").run(id);
+            db.prepare("DELETE FROM site_settings WHERE site_id = ?").run(id);
+            db.prepare("DELETE FROM sites WHERE id = ?").run(id);
+        });
+        removeRelationalData();
+
+        // Site-specific file cleanup is idempotent. Shared JSON stores retain
+        // records for every other site and use their existing atomic writers.
+        try {
+            removeSiteReadings(site.site_id);
+            removeQueuedReadingsForSite(site.site_id);
+            removeSubmissionStatusForSite(site.site_id);
+        } catch (cleanupError) {
+            console.error("Deleted-site storage cleanup error:", cleanupError.message);
+            return res.status(500).json({
+                success: false,
+                message: "The site was deleted, but some site-specific stored files could not be cleaned up."
+            });
+        }
 
         return res.status(200).json({
             success: true,
-            message: `Site ${site.name} (${site.site_id}) was archived. Historical data and credentials were preserved.`,
-            site: {
-                id: site.id,
-                site_id: site.site_id,
-                is_deleted: true
-            }
+            message: `Site ${site.name} (${site.site_id}) was permanently deleted.`,
+            site_id: site.site_id
         });
 
     } catch (error) {
-        console.error("Archive site error:", error.message);
+        console.error("Delete site error:", error.message);
 
         return res.status(500).json({
             success: false,
-            message: "Unable to archive site."
+            message: "Unable to delete site."
         });
     }
 }
@@ -604,6 +542,5 @@ module.exports = {
     getAllSites,
     getSiteById,
     updateSite,
-    updateSiteStatus,
     deleteSite
 };

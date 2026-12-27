@@ -145,6 +145,24 @@ function getPendingReadings() {
     );
 }
 
+function hasProcessingReadingForSite(siteId) {
+    return readQueue().some(item =>
+        item.status === "processing" &&
+        (item.reading?.site_id || item.site_id) === siteId
+    );
+}
+
+function removeQueuedReadingsForSite(siteId) {
+    const queue = readQueue();
+    const retained = queue.filter(item =>
+        (item.reading?.site_id || item.site_id) !== siteId
+    );
+    const removed = queue.length - retained.length;
+
+    if (removed > 0) writeQueue(retained);
+    return removed;
+}
+
 // Update queue item
 function updateQueueItem(id, updates) {
     const queue = readQueue();
@@ -230,6 +248,8 @@ module.exports = {
     initializeQueue,
     enqueueReading,
     getPendingReadings,
+    hasProcessingReadingForSite,
+    removeQueuedReadingsForSite,
     updateQueueItem,
     recoverInterruptedReadings,
     getQueueStats,

@@ -639,32 +639,9 @@ button:disabled {
   font-weight: 400;
 }
 
-.site-status {
-  display: inline-block;
-  padding: 4px 7px;
-  border-radius: 10px;
-  font-size: 9px;
-  font-weight: 600;
-}
-
-.site-status.active {
-  background: #e9f5ee;
-  color: #26734d;
-}
-
-.site-status.inactive {
-  background: #f2eeee;
-  color: #795858;
-}
-
-.site-status.deleted {
-  background: #ececec;
-  color: #4b4b4b;
-}
-
 .site-row-actions {
-  width: 292px;
-  min-width: 292px;
+  width: 390px;
+  min-width: 390px;
   white-space: nowrap;
 }
 
@@ -675,8 +652,7 @@ button:disabled {
   min-height: 48px;
 }
 
-.site-action-button,
-.site-action-more {
+.site-action-button {
   box-sizing: border-box;
   display: inline-flex;
   flex: 0 0 auto;
@@ -721,22 +697,18 @@ button:disabled {
   opacity: 0.72;
 }
 
-.site-action-more {
-  width: 34px;
-  padding: 0;
-  color: #526071;
+.site-action-delete {
+  border-color: #e8c3c3;
+  background: #fff7f7;
+  color: #a33838;
 }
 
-.site-action-more:hover,
-.site-action-more[aria-expanded="true"] {
-  border-color: #c5ccd6;
-  background: #f5f7fa;
-  color: #1f2937;
+.site-action-delete:hover:not(:disabled) {
+  border-color: #dbaaaa;
+  background: #fceeee;
 }
 
-.site-action-button:focus-visible,
-.site-action-more:focus-visible,
-.site-actions-menu button:focus-visible {
+.site-action-button:focus-visible {
   outline: 2px solid #6d95c8;
   outline-offset: 2px;
 }
@@ -744,56 +716,6 @@ button:disabled {
 .site-action-pending {
   color: var(--text-secondary);
   font-size: 10px;
-}
-
-.site-archived-label {
-  color: #737b87;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.site-actions-menu {
-  position: fixed;
-  z-index: 1000;
-  width: 184px;
-  max-height: min(260px, calc(100vh - 16px));
-  overflow-y: auto;
-  padding: 5px;
-  border: 1px solid #e0e4ea;
-  border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 12px 30px rgba(25, 35, 50, 0.16),
-    0 2px 6px rgba(25, 35, 50, 0.08);
-}
-
-.site-actions-menu button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: #354152;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.site-actions-menu button:hover {
-  background: #f3f5f8;
-}
-
-.site-actions-menu .site-actions-menu-danger {
-  color: #a33838;
-}
-
-.site-actions-menu .site-actions-menu-danger:hover {
-  background: #fbefef;
 }
 
 .panel-heading {

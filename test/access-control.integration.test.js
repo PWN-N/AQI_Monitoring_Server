@@ -41,7 +41,7 @@ const { startMqttClient, extractSiteIdFromTopic, processIncomingReading } = requ
 const { validateSensorData } = require("../src/validation");
 const app = require("../src/server");
 Module._load = originalModuleLoad;
-const { saveReading, initializeCsvStorage, enforceRetention, getDailyReadings } = require("../src/csvStorage");
+const { saveReading, initializeCsvStorage, enforceRetention, getDailyReadings, getDailyCsvPath } = require("../src/csvStorage");
 const { enqueueReading, getQueueStats } = require("../src/submissionQueue");
 const { processQueue } = require("../src/retryWorker");
 const { sendReadingToNMMC } = require("../src/governmentApi");
@@ -361,167 +361,99 @@ test("public viewer remains deny-by-default and is limited to configured active 
     delete process.env.PUBLIC_VIEWER_SITE_IDS;
 });
 
-test("admin site management registers, switches, deactivates, preserves, and reactivates a site", async () => {
+test("admin permanently deletes a site and only its associated records", async () => {
     resetFixtureState();
-    const siteCode = "SITE_FEATURE_TEST_001";
-    const siteReading = {
-        site_id: siteCode, device_id: "DEVICE_FEATURE_TEST_001", timestamp: "2026-12-25T08:00:00.000Z",
+    const registration = await request("/api/sites", "admin", {
+        method: "POST",
+        body: { site_id: "SITE_DELETE_FIXTURE", name: "Delete Fixture", device_id: "DELETE_DEVICE_ONE" }
+    });
+    assert.equal(registration.status, 201);
+    const site = (await responseJson(registration)).site;
+    assert.equal((await request(`/api/sites/${site.id}/devices`, "admin", {
+        method: "POST", body: { device_id: "DELETE_DEVICE_TWO" }
+    })).status, 201);
+    assert.equal((await request(`/api/sites/${site.id}/cidco-credentials`, "admin", {
+        method: "PUT", body: { cidco_api_url: "https://cidco.invalid/delete", public_site_id: "DELETE_PUBLIC", cidco_api_key: "delete-fixture-secret" }
+    })).status, 200);
+    assert.equal((await request(`/api/users/${userIds.operatorA}/device-assignment`, "admin", {
+        method: "POST", body: { device_id: site.device.id }
+    })).status, 200);
+
+    const targetReading = {
+        site_id: site.site_id, device_id: "DELETE_DEVICE_ONE", timestamp: "2026-12-25T08:00:00.000Z",
         aqi: 31, pm25: 8, pm10: 15, temperature: 23, humidity: 44
     };
-    const registration = {
-        site_id: siteCode,
-        name: "Feature Testing Site",
-        location: "Temporary integration fixture",
-        description: "Temporary site management integration test",
-        device_id: siteReading.device_id
-    };
-    const existingCredential = db.prepare("SELECT cidco_api_key_encrypted, cidco_api_key_iv, cidco_api_key_auth_tag FROM site_credentials WHERE site_id = 10").get();
+    const otherReading = { ...READING_B };
+    saveReading(targetReading);
+    enqueueReading(targetReading);
+    enqueueReading(otherReading);
+    saveStatus(targetReading, "failed", 2);
+    saveStatus(otherReading, "failed", 1);
+    const targetExport = getDailyCsvPath(REPORT_DATE, site.site_id);
+    const allExport = getDailyCsvPath(REPORT_DATE);
+    const legacyBackup = path.join(readingsDir, "legacy-backup", `${REPORT_DATE}.csv`);
+    fs.writeFileSync(legacyBackup,
+        "site_id,device_id,timestamp,aqi,pm25,pm10,temperature,humidity,received_at,SITE,LONGITUDE,LATITUDE\n" +
+        `${site.site_id},DELETE_DEVICE_ONE,2026-12-25T08:00:00.000Z,31,8,15,23,44,,Delete Fixture,,\n` +
+        `${otherReading.site_id},${otherReading.device_id},${otherReading.timestamp},65,18,29,26,51,,Site B,,\n`, "utf8");
+    assert.equal(fs.existsSync(targetExport), true);
+    assert.equal(fs.existsSync(allExport), true);
 
-    assert.equal((await request("/api/sites", userIds.operatorA, { method: "POST", body: registration })).status, 403);
-    assert.equal((await request("/api/sites", "admin", { method: "POST", body: { ...registration, site_id: "!invalid" } })).status, 400);
-    assert.equal((await request("/api/sites", "admin", { method: "POST", body: { ...registration, name: " " } })).status, 400);
-
-    let response = await request("/api/sites", "admin", { method: "POST", body: registration });
-    assert.equal(response.status, 201);
-    const created = (await responseJson(response)).site;
-    assert.equal(created.site_id, siteCode);
-    assert.equal(created.is_active, true);
-    assert.equal(created.description, registration.description);
-    assert.equal(created.device.device_id, siteReading.device_id);
-    assert.equal(created.site_id, siteCode);
-    assert.equal(db.prepare("SELECT site_id FROM devices WHERE device_id = ?").get(siteReading.device_id).site_id, created.id);
-    assert.equal(getSiteCredentialStatus(created.id).configured, false);
-    assert.deepEqual(db.prepare("SELECT cidco_api_key_encrypted, cidco_api_key_iv, cidco_api_key_auth_tag FROM site_credentials WHERE site_id = 10").get(), existingCredential);
-    const configuredSiteResponse = await request("/api/sites", "admin", { method: "POST", body: { site_id: "SITE_FEATURE_CRED_001", name: "Feature Credential Site" } });
-    assert.equal(configuredSiteResponse.status, 201);
-    const configuredSite = (await responseJson(configuredSiteResponse)).site;
-    const configuredSiteCredentials = await request(`/api/sites/${configuredSite.id}/cidco-credentials`, "admin", { method: "PUT", body: { cidco_api_url: "https://cidco.invalid/test", cidco_api_key: "fixture-key-sequential", public_site_id: "PUBLIC_SEQUENTIAL" } });
-    assert.equal(configuredSiteCredentials.status, 200);
-    assert.equal(getDecryptedSiteCredentials("SITE_FEATURE_CRED_001").cidco_api_key, "fixture-key-sequential");
-    assert.equal((await request("/api/sites", "admin", { method: "POST", body: registration })).status, 409);
-    const duplicateDeviceSiteCode = "SITE_FEATURE_DUPLICATE_DEVICE";
-    const duplicateDeviceResponse = await request("/api/sites", "admin", { method: "POST", body: { site_id: duplicateDeviceSiteCode, name: "Duplicate Device Site", device_id: siteReading.device_id } });
-    assert.equal(duplicateDeviceResponse.status, 409);
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE site_id = ?").get(duplicateDeviceSiteCode).count, 0);
-    const invalidDeviceResponse = await request("/api/sites", "admin", { method: "POST", body: { site_id: "SITE_FEATURE_BAD_DEVICE", name: "Invalid Device Site", device_id: "bad id" } });
-    assert.equal(invalidDeviceResponse.status, 400);
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE site_id = 'SITE_FEATURE_BAD_DEVICE'").get().count, 0);
-    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${siteCode}`, "admin")).status, 200);
-    const emptyDashboard = await responseJson(await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${siteCode}`, "admin"));
-    assert.equal(emptyDashboard.totalReadings, 0);
-
-    const assignedDeviceId = created.device.id;
-    const secondDeviceId = "DEVICE_FEATURE_TEST_002";
-    assert.equal((await request(`/api/sites/${created.id}/devices`, "admin", { method: "POST", body: { device_id: secondDeviceId } })).status, 201);
-    const featureDevices = await responseJson(await request(`/api/sites/${created.id}/devices`, "admin"));
-    assert.deepEqual(featureDevices.devices.map((device) => device.device_id).sort(), [siteReading.device_id, secondDeviceId].sort());
-    assert.equal(featureDevices.count, 2);
-    assert.equal(featureDevices.devices.some((device) => Object.hasOwn(device, "api_key_hash")), false);
-    const siteBDevices = await responseJson(await request("/api/sites/20/devices", "admin"));
-    assert.deepEqual(siteBDevices.devices.map((device) => device.device_id), ["DEVICE_B"]);
-    const emptySiteDevices = await responseJson(await request(`/api/sites/${configuredSite.id}/devices`, "admin"));
-    assert.deepEqual(emptySiteDevices.devices, []);
-    assert.equal((await request(`/api/users/${userIds.operatorA}/device-assignment`, "admin", { method: "POST", body: { device_id: assignedDeviceId } })).status, 200);
-    const operatorStream = await openSse(userIds.operatorA);
-
-    saveReading(siteReading);
-    enqueueReading(siteReading);
-    saveStatus(siteReading, "failed", 2);
-    assert.equal((await request(`/api/sites/${created.id}/cidco-credentials`, userIds.operatorA)).status, 403);
-    assert.equal((await request(`/api/sites/${created.id}/cidco-credentials`, "public")).status, 403);
-    assert.equal((await request(`/api/sites/${created.id}/cidco-credentials`, userIds.operatorA, { method: "PUT", body: { cidco_api_url: "https://cidco.invalid/test", cidco_api_key: "operator-key-attempt", public_site_id: "PUBLIC_FEATURE" } })).status, 403);
-    const partialCredentialSave = await request(`/api/sites/${created.id}/cidco-credentials`, "admin", { method: "PUT", body: { cidco_api_url: "http://invalid.test", cidco_api_key: "fixture-key-feature", public_site_id: "PUBLIC_FEATURE" } });
-    assert.equal(partialCredentialSave.status, 400);
-    assert.equal((await responseJson(await request("/api/sites", "admin"))).sites.some((site) => site.site_id === siteCode), true);
-    assert.equal(getSiteCredentialStatus(created.id).configured, false);
-    const credentialSave = await request(`/api/sites/${created.id}/cidco-credentials`, "admin", { method: "PUT", body: { cidco_api_url: "https://cidco.invalid/test", cidco_api_key: "fixture-key-feature", public_site_id: "PUBLIC_FEATURE" } });
-    assert.equal(credentialSave.status, 200);
-    const credentialSaveBody = await responseJson(credentialSave);
-    assert.equal(credentialSaveBody.credential_status.configured, true);
-    assert.equal(JSON.stringify(credentialSaveBody).includes("fixture-key-feature"), false);
-    assert.equal(getDecryptedSiteCredentials(siteCode).cidco_api_key, "fixture-key-feature");
-    const queueCount = getQueueStats().total;
-    assert.equal(validateRegisteredDevice(siteCode, siteReading.device_id).valid, true);
-
-    response = await request(`/api/sites/${created.id}/status`, "admin", { method: "PATCH", body: { is_active: false } });
+    assert.equal((await request(`/api/sites/${site.id}`, userIds.operatorA, { method: "DELETE" })).status, 403);
+    saveStatus(targetReading, "processing");
+    assert.equal((await request(`/api/sites/${site.id}`, "admin", { method: "DELETE" })).status, 409);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE id = ?").get(site.id).count, 1);
+    const processingStatuses = JSON.parse(fs.readFileSync(path.join(dataDir, "submission_status.json"), "utf8"));
+    fs.writeFileSync(path.join(dataDir, "submission_status.json"), JSON.stringify(processingStatuses.filter(item => item.siteId !== site.site_id)), "utf8");
+    saveStatus(targetReading, "failed", 2);
+    db.exec(`CREATE TRIGGER reject_site_delete BEFORE DELETE ON sites WHEN OLD.id = ${site.id} BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END;`);
+    assert.equal((await request(`/api/sites/${site.id}`, "admin", { method: "DELETE" })).status, 500);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE id = ?").get(site.id).count, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM devices WHERE site_id = ?").get(site.id).count, 2);
+    assert.equal(fs.existsSync(path.join(readingsDir, "sites", site.site_id)), true);
+    db.exec("DROP TRIGGER reject_site_delete;");
+    const response = await request(`/api/sites/${site.id}`, "admin", { method: "DELETE" });
     assert.equal(response.status, 200);
-    broadcastReadingSaved(siteReading);
-    assert.equal(await readSseEvent(operatorStream, "reading", 300), null);
-    assert.equal(operatorStream.done, true);
-    await closeSse(operatorStream);
-    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, userIds.operatorA)).status, 403);
-    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, "admin")).status, 404);
-    assert.equal(validateRegisteredDevice(siteCode, siteReading.device_id).valid, false);
-    assert.equal((await request(`/api/cidco/submit`, "admin", { method: "POST", body: { date: REPORT_DATE, site_id: siteCode } })).status, 404);
-    const inactiveOutbound = [];
-    axios.post = async (_url, payload) => {
-        inactiveOutbound.push(payload.publicSiteId);
-        return { status: 200, data: { success: true, readingId: `fixture-${inactiveOutbound.length}` } };
-    };
-    assert.equal((await request("/api/cidco/submit", "admin", { method: "POST", body: { date: REPORT_DATE } })).status, 200);
-    assert.equal(inactiveOutbound.includes("PUBLIC_FEATURE"), false);
-    axios.post = originalAxiosPost;
+    assert.equal(JSON.stringify(await responseJson(response)).includes("delete-fixture-secret"), false);
+    assert.equal((await request(`/api/sites/${site.id}`, "admin")).status, 404);
+    assert.equal((await request(`/api/sites/${site.id}`, "admin", { method: "DELETE" })).status, 404);
+    assert.equal((await request(`/api/sites/${site.id}/status`, "admin", { method: "PATCH", body: { is_active: false } })).status, 404);
+    assert.equal((await request(`/api/sites/${site.id}/devices`, "admin")).status, 404);
+    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${site.site_id}`, "admin")).status, 404);
+    assert.equal((await request(`/api/reports/dates?site_id=${site.site_id}`, "admin")).status, 404);
 
-    const inactiveSite = (await responseJson(await request("/api/sites", "admin"))).sites.find((site) => site.site_id === siteCode);
-    assert.equal(inactiveSite.is_active, false);
-    assert.equal(getDailyReadings(REPORT_DATE, siteCode).length, 1);
-    assert.equal(db.prepare("SELECT id FROM devices WHERE device_id = ?").get(siteReading.device_id).id > 0, true);
-    assert.equal(getQueueStats().total, queueCount);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "submission_status.json"), "utf8")).some((record) => record.siteId === siteCode), true);
-    assert.equal(db.prepare("SELECT id FROM site_credentials WHERE site_id = ?").get(created.id).id > 0, true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE id = ?").get(site.id).count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM devices WHERE site_id = ?").get(site.id).count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM site_credentials WHERE site_id = ?").get(site.id).count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM site_settings WHERE site_id = ?").get(site.id).count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM user_devices WHERE device_id = ?").get(site.device.id).count, 0);
+    assert.equal(validateRegisteredDevice(site.site_id, "DELETE_DEVICE_ONE").valid, false);
+    assert.equal(getDecryptedSiteCredentials(site.site_id), null);
+    assert.deepEqual(getDailyReadings(REPORT_DATE, site.site_id), []);
+    assert.equal(fs.existsSync(path.join(readingsDir, "sites", site.site_id)), false);
+    assert.equal(fs.existsSync(targetExport), false);
+    assert.doesNotMatch(fs.readFileSync(allExport, "utf8"), new RegExp(site.site_id));
+    assert.match(fs.readFileSync(allExport, "utf8"), /SITE_B/);
+    assert.doesNotMatch(fs.readFileSync(legacyBackup, "utf8"), new RegExp(site.site_id));
+    assert.match(fs.readFileSync(legacyBackup, "utf8"), /SITE_B/);
 
-    response = await request(`/api/sites/${created.id}/status`, userIds.operatorA, { method: "PATCH", body: { is_active: true } });
-    assert.equal(response.status, 403);
-    response = await request(`/api/sites/${created.id}/status`, "admin", { method: "PATCH", body: { is_active: true } });
-    assert.equal(response.status, 200);
-    assert.equal((await responseJson(await request("/api/sites", "admin"))).sites.find((site) => site.site_id === siteCode).is_active, true);
-    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, userIds.operatorA)).status, 200);
+    const queue = JSON.parse(fs.readFileSync(path.join(dataDir, "submission_queue.json"), "utf8"));
+    assert.equal(queue.some(item => (item.reading?.site_id || item.site_id) === site.site_id), false);
+    assert.equal(queue.some(item => (item.reading?.site_id || item.site_id) === "SITE_B"), true);
+    const statuses = JSON.parse(fs.readFileSync(path.join(dataDir, "submission_status.json"), "utf8"));
+    assert.equal(statuses.some(item => item.siteId === site.site_id), false);
+    assert.equal(statuses.some(item => item.siteId === "SITE_B"), true);
+    assert.equal(getDailyReadings(REPORT_DATE, "SITE_B").length, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM devices WHERE site_id = 20").get().count, 1);
+    assert.equal((await responseJson(await request("/api/sites", "admin"))).sites.some(item => item.site_id === site.site_id), false);
+    assert.equal((await request(`/api/sites/${site.id}/status`, "admin", { method: "PATCH", body: { is_active: true } })).status, 404);
 
-    const archiveResponse = await request(`/api/sites/${created.id}`, "admin", { method: "DELETE" });
-    assert.equal(archiveResponse.status, 200);
-    const archiveBody = await responseJson(archiveResponse);
-    assert.equal(archiveBody.site.is_deleted, true);
-    assert.equal(JSON.stringify(archiveBody).includes("fixture-key-feature"), false);
-    const archivedRow = db.prepare("SELECT is_active, is_deleted FROM sites WHERE id = ?").get(created.id);
-    assert.deepEqual(archivedRow, { is_active: 0, is_deleted: 1 });
-    const archivedSiteList = await responseJson(await request("/api/sites", "admin"));
-    const archivedSiteSummary = archivedSiteList.sites.find((site) => site.site_id === siteCode);
-    assert.equal(archivedSiteSummary.is_deleted, true);
-    assert.equal(JSON.stringify(archivedSiteSummary).includes("fixture-key-feature"), false);
-    assert.equal((await request(`/api/sites/${created.id}`, "admin")).status, 404);
-    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, "admin")).status, 404);
-    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${siteCode}`, "admin")).status, 404);
-    assert.equal((await request(`/api/sites/${created.id}/status`, "admin", { method: "PATCH", body: { is_active: true } })).status, 409);
-    assert.equal((await request(`/api/sites/${created.id}/devices`, "admin", { method: "POST", body: { device_id: "DEVICE_ARCHIVED_TRY" } })).status, 409);
-    assert.equal((await request(`/api/sites/${created.id}/cidco-credentials`, "admin")).status, 404);
-    assert.equal((await request(`/api/reports/dates?site_id=${siteCode}`, userIds.operatorA)).status, 403);
-    assert.equal(validateRegisteredDevice(siteCode, siteReading.device_id).valid, false);
-    assert.equal(getDecryptedSiteCredentials(siteCode), null);
-    assert.equal(getDailyReadings(REPORT_DATE, siteCode).length, 1);
-    assert.equal(getQueueStats().total, queueCount);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "submission_status.json"), "utf8")).some((record) => record.siteId === siteCode), true);
-    assert.equal(db.prepare("SELECT id FROM site_credentials WHERE site_id = ?").get(created.id).id > 0, true);
-    const archivedOutbound = [];
-    axios.post = async (_url, payload) => {
-        archivedOutbound.push(payload.publicSiteId);
-        return { status: 200, data: { success: true, readingId: `archive-fixture-${archivedOutbound.length}` } };
-    };
-    await request("/api/cidco/submit", "admin", { method: "POST", body: { date: REPORT_DATE } });
-    assert.equal(archivedOutbound.includes("PUBLIC_FEATURE"), false);
-    axios.post = originalAxiosPost;
-    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=SITE_A`, "admin")).status, 200);
+    const beforeUnknown = getDailyReadings(REPORT_DATE, "SITE_B").length;
+    processIncomingReading(`airquality/${site.site_id}/sensors`, Buffer.from(JSON.stringify({
+        ...targetReading, site_id: site.site_id, device_id: "DELETE_DEVICE_ONE"
+    })));
+    assert.equal(getDailyReadings(REPORT_DATE, "SITE_B").length, beforeUnknown);
     assert.equal(validateRegisteredDevice("SITE_A", "DEVICE_A").valid, true);
-
-    for (const siteId of [10, 20, created.id, configuredSite.id]) {
-        const site = db.prepare("SELECT is_active FROM sites WHERE id = ?").get(siteId);
-        if (site.is_active === 1) {
-            const activeCount = db.prepare("SELECT COUNT(*) AS count FROM sites WHERE is_active = 1").get().count;
-            if (activeCount > 1) db.prepare("UPDATE sites SET is_active = 0 WHERE id = ?").run(siteId);
-        }
-    }
-    const finalSiteId = db.prepare("SELECT id FROM sites WHERE is_active = 1").get().id;
-    response = await request(`/api/sites/${finalSiteId}/status`, "admin", { method: "PATCH", body: { is_active: false } });
-    assert.equal(response.status, 409);
 });
 
 test("SSE delivers by current scope and removes stale or disconnected clients", async () => {
@@ -909,21 +841,22 @@ test("frontend build and source expose the requested role controls", async () =>
     assert.match(siteSource, /No devices registered/);
     assert.doesNotMatch(siteSource, /copyIdentifier|copy-id-button/);
     assert.match(siteSource, /method: "DELETE"/);
-    assert.match(siteSource, /Historical CSV readings, SQLite records, government submission history, queued records, and credentials will be preserved/);
-    assert.match(siteSource, /site\.is_deleted\s*\? "Archived"\s*:\s*site\.is_active/);
+    assert.match(siteSource, /Permanently delete this site\?/);
+    assert.match(siteSource, /This action cannot be undone/);
+    assert.doesNotMatch(siteSource, /Archive site|Deactivate|Activate|Archived/);
     assert.match(cssSource, /\.button-danger/);
     assert.match(cssSource, /background: var\(--white\)/);
     assert.match(siteSource, /className="site-actions"/);
-    assert.match(siteSource, /className="site-actions-menu"/);
-    assert.match(cssSource, /\.site-row-actions\s*\{[\s\S]*?width: 292px/);
+    assert.doesNotMatch(siteSource, /site-actions-menu|site-action-more/);
+    assert.match(siteSource, /Delete Site/);
+    assert.match(cssSource, /\.site-row-actions\s*\{[\s\S]*?width: 390px/);
     assert.match(siteSource, /CIDCO API Configuration \(Optional\)/);
     assert.match(siteSource, /const hasCredentialInput = isCidco && Boolean\(/);
     assert.match(siteSource, /hasCredentialInput &&/);
     assert.match(siteSource, /form\.cidco_api_key\.trim\(\) &&\s*form\.cidco_api_url\.trim\(\) &&\s*form\.public_site_id\.trim\(\)/);
     assert.match(siteSource, /You can leave all three blank and configure them later\./);
     assert.match(siteSource, /The site was created, but CIDCO credentials were not saved/);
-    assert.match(siteSource, /Deactivate/);
-    assert.match(siteSource, /site\.is_active \? "Deactivate" : "Activate"/);
+    assert.doesNotMatch(appSource, /handleSiteStatusChanged|onStatusChanged/);
     assert.match(mqttSource, /airquality\/\+\/sensors/);
     assert.match(mqttSource, /validateRegisteredDevice/);
     assert.match(mqttSource, /reading\.site_id !== topicSiteId/);

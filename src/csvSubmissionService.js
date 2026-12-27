@@ -91,6 +91,21 @@ function writeSubmissionStatus(records) {
     fs.renameSync(temporaryFile, STATUS_FILE);
 }
 
+function hasProcessingSubmissionForSite(siteId) {
+    return readSubmissionStatus().some(record =>
+        record.siteId === siteId && record.status === "processing"
+    );
+}
+
+function removeSubmissionStatusForSite(siteId) {
+    const records = readSubmissionStatus();
+    const retained = records.filter(record => record.siteId !== siteId);
+    const removed = records.length - retained.length;
+
+    if (removed > 0) writeSubmissionStatus(retained);
+    return removed;
+}
+
 // ============================================
 // 4. GENERATE UNIQUE READING ID
 // ============================================
@@ -625,6 +640,8 @@ function getDailySubmissionStats(date, siteId = null) {
 
 module.exports = {
     initializeSubmissionStatus,
+    hasProcessingSubmissionForSite,
+    removeSubmissionStatusForSite,
     submitDailyCsv,
     getDailySubmissionStats,
     readSubmissionStatus,

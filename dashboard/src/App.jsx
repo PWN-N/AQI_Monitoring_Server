@@ -179,9 +179,9 @@ function Dashboard({ user, onLogout }) {
     switchSite(site.site_id);
   }, [refreshSites, switchSite]);
 
-  const handleSiteStatusChanged = useCallback(async (site, isActive) => {
+  const handleSiteDeleted = useCallback(async (site) => {
     const updatedSites = await refreshSites();
-    if (!isActive && site.site_id === siteContextRef.current) {
+    if (site.site_id === siteContextRef.current) {
       const nextSite = updatedSites.find((candidate) => candidate.is_active && !candidate.is_deleted);
       switchSite(nextSite?.site_id || "NONE");
     }
@@ -739,7 +739,7 @@ function Dashboard({ user, onLogout }) {
             error={sitesError}
             onRefresh={refreshSites}
             onCreated={handleSiteCreated}
-            onStatusChanged={handleSiteStatusChanged}
+            onDeleted={handleSiteDeleted}
             selectedSiteId={viewSiteId}
             onSelectSite={(siteId) => { switchSite(siteId); setActivePage("reports"); }}
           />

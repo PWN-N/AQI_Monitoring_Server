@@ -510,6 +510,54 @@ function getDailyCsvPath(date, siteId = null) {
     return exportPath;
 }
 
+function writeCsvAtomically(filePath, rows) {
+    const temporaryPath = `${filePath}.deleting`;
+    fs.writeFileSync(temporaryPath, stringify(rows), "utf8");
+    fs.renameSync(temporaryPath, filePath);
+}
+
+// Remove only records and exported files belonging to one public site ID.
+// Shared legacy backups and all-site exports are filtered to preserve other sites.
+function removeSiteReadings(siteId) {
+    const validatedSiteId = validateSiteId(siteId);
+    const siteDirectory = getSiteDirectory(validatedSiteId);
+    fs.rmSync(siteDirectory, { recursive: true, force: true });
+
+    if (fs.existsSync(EXPORTS_DIR)) {
+        for (const file of fs.readdirSync(EXPORTS_DIR)) {
+            const match = file.match(/^(\d{4}-\d{2}-\d{2})-all-sites\.csv$/);
+            const siteExport = file.match(/^(\d{4}-\d{2}-\d{2})-(.+)\.csv$/);
+            if (match) {
+                const exportPath = path.join(EXPORTS_DIR, file);
+                const records = readCsvFile(exportPath)
+                    .filter(record => record.site_id !== validatedSiteId);
+                writeCsvAtomically(exportPath, [CSV_COLUMNS, ...records.map(record =>
+                    CSV_COLUMNS.map(column => record[column] ?? "")
+                )]);
+            } else if (siteExport && siteExport[2] === validatedSiteId) {
+                fs.rmSync(path.join(EXPORTS_DIR, file), { force: true });
+            }
+        }
+    }
+
+    if (fs.existsSync(LEGACY_BACKUP_DIR)) {
+        for (const file of fs.readdirSync(LEGACY_BACKUP_DIR)) {
+            if (!/^\d{4}-\d{2}-\d{2}\.csv$/.test(file)) continue;
+            const backupPath = path.join(LEGACY_BACKUP_DIR, file);
+            const records = readCsvFile(backupPath);
+            const retained = records.filter(record => record.site_id !== validatedSiteId);
+            if (retained.length === records.length) continue;
+            if (retained.length === 0) {
+                fs.rmSync(backupPath, { force: true });
+            } else {
+                writeCsvAtomically(backupPath, [CSV_COLUMNS, ...retained.map(record =>
+                    CSV_COLUMNS.map(column => record[column] ?? "")
+                )]);
+            }
+        }
+    }
+}
+
 // Keep the existing CIDCO service interface compatible.
 // Optional siteId allows site-specific submissions.
 function getDailyReadingsForSubmission(date, siteId = null) {
@@ -532,5 +580,6 @@ module.exports = {
     getAvailableReportDates,
     getDailyCsvPath,
     getDailyReadingsForSubmission,
+    removeSiteReadings,
     enforceRetention
 };
