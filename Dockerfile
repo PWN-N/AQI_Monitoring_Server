@@ -28,7 +28,7 @@ COPY scripts/ ./scripts/
 COPY test/ ./test/
 
 # Gate backend image publication on the full backend test suite.
-RUN npm test
+RUN npm run test:backend
 
 # Create data directories
 RUN mkdir -p /app/data/readings /app/data/logs

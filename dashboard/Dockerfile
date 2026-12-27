@@ -8,6 +8,7 @@ RUN npm ci
 
 COPY . .
 
+RUN npm run test:source
 RUN npm run lint
 RUN npm run build
 

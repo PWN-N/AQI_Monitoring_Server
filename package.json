@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test"
+    "test": "npm run test:backend && npm --prefix dashboard run test:source",
+    "test:backend": "node --test test/access-control.integration.test.js test/csv-schema.test.js test/multiple-devices-migration.test.js test/site-archive-migration.test.js"
   },
   "keywords": [],
   "author": "",
