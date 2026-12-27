@@ -20,6 +20,19 @@ function isValidSiteCode(siteId) {
     );
 }
 
+// Validate government authority.
+function normalizeAuthority(authority) {
+    if (typeof authority !== "string") {
+        return null;
+    }
+
+    const normalized = authority.trim().toUpperCase();
+
+    return ["CIDCO", "NMMC"].includes(normalized)
+        ? normalized
+        : null;
+}
+
 // Public site response.
 function publicSite(site) {
     return {
@@ -28,6 +41,7 @@ function publicSite(site) {
         name: site.name,
         location: site.location,
         description: site.description || null,
+        government_authority: site.government_authority || "CIDCO",
         is_active: Boolean(site.is_active),
         is_deleted: Boolean(site.is_deleted),
         device_count: site.device_count ?? (site.device_id ? 1 : 0),
@@ -48,7 +62,13 @@ function publicSite(site) {
 // CREATE SITE
 function createSite(req, res) {
     try {
-        const { site_id, name, location = null, description = null } = req.body || {};
+        const {
+            site_id,
+            name,
+            location = null,
+            description = null,
+            government_authority = "CIDCO"
+        } = req.body || {};
 
         if (
             typeof site_id !== "string" ||
@@ -67,6 +87,7 @@ function createSite(req, res) {
             typeof location === "string"
                 ? location.trim()
                 : null;
+
         const cleanDescription =
             typeof description === "string"
                 ? description.trim()
@@ -113,18 +134,42 @@ function createSite(req, res) {
             });
         }
 
-        if (cleanDescription !== null && cleanDescription.length > 500) {
+        if (
+            cleanDescription !== null &&
+            cleanDescription.length > 500
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Description cannot exceed 500 characters."
             });
         }
 
+        const cleanAuthority = normalizeAuthority(government_authority);
+
+        if (!cleanAuthority) {
+            return res.status(400).json({
+                success: false,
+                message: "Government authority must be CIDCO or NMMC."
+            });
+        }
+
         const create = db.transaction(() => {
             const result = db.prepare(`
-                INSERT INTO sites (site_id, name, location, description)
-                VALUES (?, ?, ?, ?)
-            `).run(cleanSiteId, cleanName, cleanLocation, cleanDescription);
+                INSERT INTO sites (
+                    site_id,
+                    name,
+                    location,
+                    description,
+                    government_authority
+                )
+                VALUES (?, ?, ?, ?, ?)
+            `).run(
+                cleanSiteId,
+                cleanName,
+                cleanLocation,
+                cleanDescription,
+                cleanAuthority
+            );
 
             const siteDbId = Number(result.lastInsertRowid);
 
@@ -257,12 +302,22 @@ function updateSite(req, res) {
             });
         }
 
-        const { name, location, description } = req.body || {};
+        const {
+            name,
+            location,
+            description,
+            government_authority
+        } = req.body || {};
 
-        if (name === undefined && location === undefined && description === undefined) {
+        if (
+            name === undefined &&
+            location === undefined &&
+            description === undefined &&
+            government_authority === undefined
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "Provide name or location to update."
+                message: "Provide at least one field to update."
             });
         }
 
@@ -297,7 +352,10 @@ function updateSite(req, res) {
         if (
             description !== undefined &&
             description !== null &&
-            (typeof description !== "string" || description.trim().length > 500)
+            (
+                typeof description !== "string" ||
+                description.trim().length > 500
+            )
         ) {
             return res.status(400).json({
                 success: false,
@@ -305,8 +363,23 @@ function updateSite(req, res) {
             });
         }
 
+        let cleanAuthority = null;
+
+        if (government_authority !== undefined) {
+            cleanAuthority = normalizeAuthority(government_authority);
+
+            if (!cleanAuthority) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Government authority must be CIDCO or NMMC."
+                });
+            }
+        }
+
         const existing = db.prepare(`
-            SELECT id FROM sites WHERE id = ? AND is_deleted = 0
+            SELECT id
+            FROM sites
+            WHERE id = ? AND is_deleted = 0
         `).get(id);
 
         if (!existing) {
@@ -328,6 +401,7 @@ function updateSite(req, res) {
                     WHEN ? = 1 THEN ?
                     ELSE description
                 END,
+                government_authority = COALESCE(?, government_authority),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         `).run(
@@ -336,11 +410,14 @@ function updateSite(req, res) {
             typeof location === "string" ? location.trim() : null,
             description !== undefined ? 1 : 0,
             typeof description === "string" ? description.trim() : null,
+            cleanAuthority,
             id
         );
 
         const site = db.prepare(`
-            SELECT * FROM sites WHERE id = ?
+            SELECT *
+            FROM sites
+            WHERE id = ?
         `).get(id);
 
         return res.status(200).json({
@@ -380,7 +457,9 @@ function updateSiteStatus(req, res) {
         }
 
         const site = db.prepare(`
-            SELECT id, is_active, is_deleted FROM sites WHERE id = ?
+            SELECT id, is_active, is_deleted
+            FROM sites
+            WHERE id = ?
         `).get(id);
 
         if (!site) {
@@ -399,8 +478,11 @@ function updateSiteStatus(req, res) {
 
         if (site.is_active === 1 && !is_active) {
             const activeSiteCount = db.prepare(`
-                SELECT COUNT(*) AS count FROM sites WHERE is_active = 1
+                SELECT COUNT(*) AS count
+                FROM sites
+                WHERE is_active = 1
             `).get().count;
+
             if (activeSiteCount <= 1) {
                 return res.status(409).json({
                     success: false,
@@ -411,7 +493,8 @@ function updateSiteStatus(req, res) {
 
         db.prepare(`
             UPDATE sites
-            SET is_active = ?,
+            SET
+                is_active = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         `).run(is_active ? 1 : 0, id);
@@ -435,8 +518,12 @@ function updateSiteStatus(req, res) {
 function deleteSite(req, res) {
     try {
         const id = getSiteId(req);
+
         if (!id) {
-            return res.status(400).json({ success: false, message: "Invalid site ID." });
+            return res.status(400).json({
+                success: false,
+                message: "Invalid site ID."
+            });
         }
 
         const site = db.prepare(`
@@ -444,27 +531,47 @@ function deleteSite(req, res) {
             FROM sites
             WHERE id = ?
         `).get(id);
+
         if (!site) {
-            return res.status(404).json({ success: false, message: "Site not found." });
+            return res.status(404).json({
+                success: false,
+                message: "Site not found."
+            });
         }
+
         if (site.is_deleted) {
-            return res.status(409).json({ success: false, message: "Site is already archived." });
+            return res.status(409).json({
+                success: false,
+                message: "Site is already archived."
+            });
         }
 
         db.prepare(`
             UPDATE sites
-            SET is_deleted = 1, is_active = 0, updated_at = CURRENT_TIMESTAMP
+            SET
+                is_deleted = 1,
+                is_active = 0,
+                updated_at = CURRENT_TIMESTAMP
             WHERE id = ? AND is_deleted = 0
         `).run(id);
 
         return res.status(200).json({
             success: true,
             message: `Site ${site.name} (${site.site_id}) was archived. Historical data and credentials were preserved.`,
-            site: { id: site.id, site_id: site.site_id, is_deleted: true }
+            site: {
+                id: site.id,
+                site_id: site.site_id,
+                is_deleted: true
+            }
         });
+
     } catch (error) {
         console.error("Archive site error:", error.message);
-        return res.status(500).json({ success: false, message: "Unable to archive site." });
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to archive site."
+        });
     }
 }
 

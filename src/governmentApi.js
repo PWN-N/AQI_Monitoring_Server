@@ -1,7 +1,14 @@
 
 const axios = require("axios");
 
-// Submit one reading using the credentials belonging to its site.
+// NMMC configuration from backend .env
+const nmmcApiUrl = process.env.NMMC_API_URL;
+const nmmcApiKey = process.env.NMMC_API_KEY;
+
+// ======================================================
+// CIDCO: Submit one reading using site-specific credentials
+// ======================================================
+
 async function sendReadingToGovernment(reading, credentials) {
     if (
         !credentials?.cidco_api_url ||
@@ -58,8 +65,8 @@ async function sendReadingToGovernment(reading, credentials) {
             readingId: response.data.readingId,
             data: response.data
         };
+
     } catch (error) {
-        // Log status only; never log request headers or credentials.
         console.error(
             "CIDCO submission failed. HTTP status:",
             error.response?.status || "No response"
@@ -74,6 +81,37 @@ async function sendReadingToGovernment(reading, credentials) {
     }
 }
 
+
+// ======================================================
+// NMMC: Submit one reading
+// ======================================================
+
+async function sendReadingToNMMC(reading) {
+    if (!nmmcApiUrl || !nmmcApiKey) {
+        return {
+            success: false,
+            skipped: true,
+            message: "NMMC API configuration is missing."
+        };
+    }
+
+    // NMMC integration is pending official API documentation.
+    // Do not send requests until the endpoint, payload,
+    // authentication method and success response are confirmed.
+
+    return {
+        success: false,
+        skipped: true,
+        message: "NMMC integration is pending official API documentation."
+    };
+}
+
+
+// ======================================================
+// Exports
+// ======================================================
+
 module.exports = {
-    sendReadingToGovernment
+    sendReadingToGovernment,
+    sendReadingToNMMC
 };
