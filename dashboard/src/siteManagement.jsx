@@ -8,6 +8,7 @@ const DEFAULT_FORM = {
   name: "",
   location: "",
   description: "",
+  device_id: "",
   government_authority: "CIDCO",
   cidco_api_url: "",
   public_site_id: "",
@@ -94,6 +95,14 @@ export default function SiteManagement({
   async function registerSite(event) {
     event.preventDefault();
 
+    const cleanDeviceId = form.device_id.trim();
+    if (cleanDeviceId && !/^[A-Za-z0-9_-]{2,64}$/.test(cleanDeviceId)) {
+      setFormError(
+        "Device ID must contain 2–64 letters, numbers, underscores or hyphens."
+      );
+      return;
+    }
+
     const isCidco = form.government_authority === "CIDCO";
 
     const hasCredentialInput = isCidco && Boolean(
@@ -132,7 +141,8 @@ export default function SiteManagement({
           name: form.name,
           location: form.location,
           description: form.description,
-          government_authority: form.government_authority
+          government_authority: form.government_authority,
+          ...(cleanDeviceId ? { device_id: cleanDeviceId } : {})
         })
       });
 
@@ -181,6 +191,9 @@ export default function SiteManagement({
 
       setMessage(
         `${data.site.name} (${data.site.site_id}) was registered with ${authority}.` +
+        (data.site.device?.device_id
+          ? ` Device ${data.site.device.device_id} was registered and associated with this site.`
+          : "") +
         (
           hasCredentialInput && !credentialFailure
             ? " CIDCO credentials were configured."
@@ -476,6 +489,25 @@ export default function SiteManagement({
                   })
                 }
               />
+            </label>
+
+            <label>
+              Device ID (optional)
+              <input
+                minLength={2}
+                maxLength={64}
+                pattern="[A-Za-z0-9_-]{2,64}"
+                title="Use the exact device_id configured in the ESP32 firmware: 2–64 letters, numbers, underscores or hyphens."
+                placeholder="Enter the ESP32 firmware device_id"
+                value={form.device_id}
+                onChange={(event) =>
+                  setForm({ ...form, device_id: event.target.value })
+                }
+              />
+              <small>
+                Use the exact <code>device_id</code> configured in firmware.
+                Publish to <code>airquality/{form.site_id || "SITE_ID"}/sensors</code>.
+              </small>
             </label>
 
             <label>
@@ -834,6 +866,7 @@ export default function SiteManagement({
                                 <span className="site-id-value">
                                   {device.device_id}
                                 </span>
+                                <small>Site: {site.site_id}</small>
 
                                 <span
                                   className={`device-status ${

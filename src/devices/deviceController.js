@@ -1,5 +1,6 @@
 
 const db = require("../auth/database");
+const { normalizeDeviceId, registerDeviceForSite } = require("./deviceService");
 
 function getNumericId(value) {
     const id = Number(value);
@@ -19,72 +20,32 @@ function registerDevice(req, res) {
             });
         }
 
-        if (
-            typeof device_id !== "string" ||
-            !/^[A-Za-z0-9_-]{2,64}$/.test(device_id.trim())
-        ) {
+        const cleanDeviceId = normalizeDeviceId(device_id);
+        if (!cleanDeviceId) {
             return res.status(400).json({
                 success: false,
                 message: "Device ID must contain 2–64 letters, numbers, underscores or hyphens."
             });
         }
 
-        const cleanDeviceId = device_id.trim();
-
-        const site = db.prepare(`
-            SELECT id, site_id, is_active, is_deleted
-            FROM sites
-            WHERE id = ?
-        `).get(siteDbId);
-
-        if (!site) {
-            return res.status(404).json({
-                success: false,
-                message: "Site not found."
-            });
-        }
-
-        if (!site.is_active || site.is_deleted) {
-            return res.status(409).json({
-                success: false,
-                message: "Cannot register a device for an inactive site."
-            });
-        }
-
-        const duplicateDevice = db.prepare(`
-            SELECT id
-            FROM devices
-            WHERE device_id = ?
-        `).get(cleanDeviceId);
-
-        if (duplicateDevice) {
-            return res.status(409).json({
-                success: false,
-                message: "This device ID is already registered."
-            });
-        }
-
-        const result = db.prepare(`
-            INSERT INTO devices (
-                device_id,
-                site_id,
-                api_key_hash
-            )
-            VALUES (?, ?, '')
-        `).run(cleanDeviceId, siteDbId);
+        const device = registerDeviceForSite(siteDbId, cleanDeviceId);
 
         return res.status(201).json({
             success: true,
             message: "Device registered successfully.",
-            device: {
-                id: Number(result.lastInsertRowid),
-                device_id: cleanDeviceId,
-                site_id: site.site_id,
-                is_active: true
-            }
+            device
         });
 
     } catch (error) {
+        if (error.code === "SITE_NOT_FOUND") {
+            return res.status(404).json({ success: false, message: error.message });
+        }
+        if (error.code === "SITE_INACTIVE") {
+            return res.status(409).json({ success: false, message: error.message });
+        }
+        if (error.code === "DEVICE_DUPLICATE") {
+            return res.status(409).json({ success: false, message: error.message });
+        }
         if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
             return res.status(409).json({
                 success: false,

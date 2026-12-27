@@ -1,5 +1,6 @@
 
 const db = require("../auth/database");
+const { normalizeDeviceId, registerDeviceForSite } = require("../devices/deviceService");
 
 // Validate internal numeric database ID.
 function getSiteId(req) {
@@ -67,7 +68,8 @@ function createSite(req, res) {
             name,
             location = null,
             description = null,
-            government_authority = "CIDCO"
+            government_authority = "CIDCO",
+            device_id
         } = req.body || {};
 
         if (
@@ -153,6 +155,15 @@ function createSite(req, res) {
             });
         }
 
+        const deviceWasProvided = device_id !== undefined && device_id !== null && device_id !== "";
+        const cleanDeviceId = deviceWasProvided ? normalizeDeviceId(device_id) : null;
+        if (deviceWasProvided && !cleanDeviceId) {
+            return res.status(400).json({
+                success: false,
+                message: "Device ID must contain 2–64 letters, numbers, underscores or hyphens."
+            });
+        }
+
         const create = db.transaction(() => {
             const result = db.prepare(`
                 INSERT INTO sites (
@@ -179,10 +190,17 @@ function createSite(req, res) {
                 VALUES (?)
             `).run(siteDbId);
 
+            if (cleanDeviceId) registerDeviceForSite(siteDbId, cleanDeviceId);
+
             return db.prepare(`
-                SELECT *
-                FROM sites
-                WHERE id = ?
+                SELECT s.*,
+                    (SELECT COUNT(*) FROM devices d WHERE d.site_id = s.id) AS device_count,
+                    (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.site_id = s.id) AS last_device_seen_at,
+                    (SELECT d.id FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_id,
+                    (SELECT d.device_id FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_code,
+                    (SELECT d.is_active FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS device_is_active,
+                    (SELECT d.last_seen_at FROM devices d WHERE d.site_id = s.id ORDER BY d.id LIMIT 1) AS last_seen_at
+                FROM sites s WHERE s.id = ?
             `).get(siteDbId);
         });
 
@@ -195,6 +213,12 @@ function createSite(req, res) {
         });
 
     } catch (error) {
+        if (error.code === "DEVICE_INVALID") {
+            return res.status(400).json({ success: false, message: error.message });
+        }
+        if (error.code === "DEVICE_DUPLICATE" || (error.code === "SQLITE_CONSTRAINT_UNIQUE" && error.message?.includes("devices.device_id"))) {
+            return res.status(409).json({ success: false, message: "This device ID is already registered." });
+        }
         if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
             return res.status(409).json({
                 success: false,

@@ -372,7 +372,8 @@ test("admin site management registers, switches, deactivates, preserves, and rea
         site_id: siteCode,
         name: "Feature Testing Site",
         location: "Temporary integration fixture",
-        description: "Temporary site management integration test"
+        description: "Temporary site management integration test",
+        device_id: siteReading.device_id
     };
     const existingCredential = db.prepare("SELECT cidco_api_key_encrypted, cidco_api_key_iv, cidco_api_key_auth_tag FROM site_credentials WHERE site_id = 10").get();
 
@@ -386,6 +387,9 @@ test("admin site management registers, switches, deactivates, preserves, and rea
     assert.equal(created.site_id, siteCode);
     assert.equal(created.is_active, true);
     assert.equal(created.description, registration.description);
+    assert.equal(created.device.device_id, siteReading.device_id);
+    assert.equal(created.site_id, siteCode);
+    assert.equal(db.prepare("SELECT site_id FROM devices WHERE device_id = ?").get(siteReading.device_id).site_id, created.id);
     assert.equal(getSiteCredentialStatus(created.id).configured, false);
     assert.deepEqual(db.prepare("SELECT cidco_api_key_encrypted, cidco_api_key_iv, cidco_api_key_auth_tag FROM site_credentials WHERE site_id = 10").get(), existingCredential);
     const configuredSiteResponse = await request("/api/sites", "admin", { method: "POST", body: { site_id: "SITE_FEATURE_CRED_001", name: "Feature Credential Site" } });
@@ -395,13 +399,18 @@ test("admin site management registers, switches, deactivates, preserves, and rea
     assert.equal(configuredSiteCredentials.status, 200);
     assert.equal(getDecryptedSiteCredentials("SITE_FEATURE_CRED_001").cidco_api_key, "fixture-key-sequential");
     assert.equal((await request("/api/sites", "admin", { method: "POST", body: registration })).status, 409);
+    const duplicateDeviceSiteCode = "SITE_FEATURE_DUPLICATE_DEVICE";
+    const duplicateDeviceResponse = await request("/api/sites", "admin", { method: "POST", body: { site_id: duplicateDeviceSiteCode, name: "Duplicate Device Site", device_id: siteReading.device_id } });
+    assert.equal(duplicateDeviceResponse.status, 409);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE site_id = ?").get(duplicateDeviceSiteCode).count, 0);
+    const invalidDeviceResponse = await request("/api/sites", "admin", { method: "POST", body: { site_id: "SITE_FEATURE_BAD_DEVICE", name: "Invalid Device Site", device_id: "bad id" } });
+    assert.equal(invalidDeviceResponse.status, 400);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sites WHERE site_id = 'SITE_FEATURE_BAD_DEVICE'").get().count, 0);
     assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${siteCode}`, "admin")).status, 200);
     const emptyDashboard = await responseJson(await request(`/api/readings/daily?date=${REPORT_DATE}&site_id=${siteCode}`, "admin"));
     assert.equal(emptyDashboard.totalReadings, 0);
 
-    const deviceResponse = await request(`/api/sites/${created.id}/devices`, "admin", { method: "POST", body: { device_id: siteReading.device_id } });
-    assert.equal(deviceResponse.status, 201);
-    const assignedDeviceId = (await responseJson(deviceResponse)).device.id;
+    const assignedDeviceId = created.device.id;
     const secondDeviceId = "DEVICE_FEATURE_TEST_002";
     assert.equal((await request(`/api/sites/${created.id}/devices`, "admin", { method: "POST", body: { device_id: secondDeviceId } })).status, 201);
     const featureDevices = await responseJson(await request(`/api/sites/${created.id}/devices`, "admin"));
