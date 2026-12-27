@@ -1,9 +1,6 @@
 
 const axios = require("axios");
 
-// NMMC configuration from backend .env
-const nmmcApiUrl = process.env.NMMC_API_URL;
-const nmmcApiKey = process.env.NMMC_API_KEY;
 
 // ======================================================
 // CIDCO: Submit one reading using site-specific credentials
@@ -86,23 +83,16 @@ async function sendReadingToGovernment(reading, credentials) {
 // NMMC: Submit one reading
 // ======================================================
 
-async function sendReadingToNMMC(reading) {
-    if (!nmmcApiUrl || !nmmcApiKey) {
-        return {
-            success: false,
-            skipped: true,
-            message: "NMMC API configuration is missing."
-        };
-    }
-
+async function sendReadingToNMMC() {
     // NMMC integration is pending official API documentation.
     // Do not send requests until the endpoint, payload,
     // authentication method and success response are confirmed.
 
     return {
         success: false,
-        skipped: true,
-        message: "NMMC integration is pending official API documentation."
+        status: "configuration_pending",
+        configurationPending: true,
+        message: "NMMC integration configuration pending official API documentation."
     };
 }
 

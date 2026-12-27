@@ -8,6 +8,8 @@ const {
 const {
     sendReadingToGovernment
 } = require("./governmentApi");
+const db = require("./auth/database");
+const { getDecryptedSiteCredentials } = require("./sites/siteCredentialService");
 
 let isProcessing = false;
 let retryTimer = null;
@@ -35,22 +37,6 @@ async function processQueue() {
 
     if (isProcessing) return;
 
-    // Check credentials before consuming attempts
-    if (
-        !process.env.GOV_API_KEY ||
-        !process.env.PUBLIC_SITE_ID
-    ) {
-        if (!missingCredentialsWarningShown) {
-            console.warn(
-                "Government API credentials missing. Readings remain queued."
-            );
-
-            missingCredentialsWarningShown = true;
-        }
-
-        return;
-    }
-
     missingCredentialsWarningShown = false;
     isProcessing = true;
 
@@ -59,6 +45,21 @@ async function processQueue() {
         const pendingItems = getPendingReadings();
 
         for (const item of pendingItems) {
+
+            const site = db.prepare("SELECT government_authority FROM sites WHERE site_id = ? AND is_active = 1 AND is_deleted = 0").get(item.reading?.site_id);
+            if (!site) continue;
+            const authority = site.government_authority || "CIDCO";
+            if (authority === "NMMC") {
+                updateQueueItem(item.id, { status: "configuration_pending", attempts: item.attempts, lastError: "NMMC integration configuration pending official API documentation." });
+                continue;
+            }
+            if (authority !== "CIDCO") {
+                updateQueueItem(item.id, { status: "failed", attempts: item.attempts, lastError: "Unsupported government authority." });
+                continue;
+            }
+
+            const credentials = getDecryptedSiteCredentials(item.reading.site_id);
+            if (!credentials) continue;
 
             const attempts = item.attempts + 1;
 
@@ -76,7 +77,8 @@ async function processQueue() {
                 );
 
                 const result = await sendReadingToGovernment(
-                    item.reading
+                    item.reading,
+                    credentials
                 );
 
                 // Successful submission

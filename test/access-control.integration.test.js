@@ -42,6 +42,9 @@ const app = require("../src/server");
 Module._load = originalModuleLoad;
 const { saveReading, initializeCsvStorage, enforceRetention, getDailyReadings } = require("../src/csvStorage");
 const { enqueueReading, getQueueStats } = require("../src/submissionQueue");
+const { processQueue } = require("../src/retryWorker");
+const { sendReadingToNMMC } = require("../src/governmentApi");
+const { submitDailyCsv, getDailySubmissionStats, readSubmissionStatus } = require("../src/csvSubmissionService");
 const { saveSiteCredentials, getDecryptedSiteCredentials, getSiteCredentialStatus } = require("../src/sites/siteCredentialService");
 const { broadcastReadingSaved, addClient, getConnectedClientCount } = require("../src/liveUpdates");
 const { validateRegisteredDevice } = require("../src/validation");
@@ -189,7 +192,7 @@ test.before(async () => {
     db.exec(`
         CREATE TABLE sites (
             id INTEGER PRIMARY KEY, site_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-            location TEXT, description TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+            location TEXT, description TEXT, government_authority TEXT NOT NULL DEFAULT 'CIDCO', is_active INTEGER NOT NULL DEFAULT 1,
             is_deleted INTEGER NOT NULL DEFAULT 0,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
@@ -784,6 +787,41 @@ test("CIDCO retry and failure outcomes use mocked HTTP responses", async () => {
     assert.equal(outbound.length, 5);
 });
 
+test("mixed CIDCO and NMMC authorities preserve per-site dispatch and pending state", async () => {
+    resetFixtureState();
+    db.prepare("UPDATE sites SET government_authority = 'NMMC' WHERE site_id = 'SITE_B'").run();
+    clearStatuses();
+    const outbound = [];
+    axios.post = async (_url, payload, options) => {
+        outbound.push({ publicSiteId: payload.publicSiteId, key: options.headers['X-API-KEY'] });
+        return { status: 200, data: { success: true, readingId: 'fixture-cidco' } };
+    };
+    const nmmc = await sendReadingToNMMC(READING_B);
+    assert.equal(nmmc.status, "configuration_pending");
+    assert.equal(nmmc.success, false);
+    const result = await submitDailyCsv(REPORT_DATE);
+    assert.equal(result.results.configurationPending, 1);
+    assert.equal(result.results.submitted, 1);
+    assert.deepEqual(outbound, [{ publicSiteId: "PUBLIC_A", key: "fixture-key-a" }]);
+    const pending = readSubmissionStatus().find(record => record.siteId === "SITE_B");
+    assert.equal(pending.status, "configuration_pending");
+    assert.equal(pending.attempts, 0);
+    assert.equal(getDailySubmissionStats(REPORT_DATE).configurationPending, 1);
+    assert.equal(getDailySubmissionStats(REPORT_DATE).submitted, 1);
+    assert.equal(getDailySubmissionStats(REPORT_DATE).failed, 0);
+
+    clearStatuses();
+    fs.writeFileSync(path.join(dataDir, "submission_queue.json"), "[]", "utf8");
+    enqueueReading(READING_A);
+    enqueueReading(READING_B);
+    await processQueue();
+    const queue = JSON.parse(fs.readFileSync(path.join(dataDir, "submission_queue.json"), "utf8"));
+    assert.equal(queue.find(item => item.reading.site_id === "SITE_B").status, "configuration_pending");
+    assert.equal(queue.find(item => item.reading.site_id === "SITE_B").attempts, 0);
+    assert.equal(queue.find(item => item.reading.site_id === "SITE_A").status, "submitted");
+    assert.equal(outbound.filter(item => item.publicSiteId === "PUBLIC_B").length, 0);
+});
+
 test("frontend build and source expose the requested role controls", async () => {
     const appSource = fs.readFileSync(path.join(__dirname, "../dashboard/src/App.jsx"), "utf8");
     const userSource = fs.readFileSync(path.join(__dirname, "../dashboard/src/userManagement.jsx"), "utf8");
@@ -810,13 +848,16 @@ test("frontend build and source expose the requested role controls", async () =>
     assert.match(siteSource, /No devices registered/);
     assert.doesNotMatch(siteSource, /copyIdentifier|copy-id-button/);
     assert.match(siteSource, /method: "DELETE"/);
-    assert.match(siteSource, /Historical CSV readings, SQLite records, CIDCO submission history, queued records, and credentials will be preserved/);
-    assert.match(siteSource, /site\.is_deleted \? "Archived"/);
+    assert.match(siteSource, /Historical CSV readings, SQLite records, government submission history, queued records, and credentials will be preserved/);
+    assert.match(siteSource, /site\.is_deleted\s*\? "Archived"\s*:\s*site\.is_active/);
     assert.match(cssSource, /\.button-danger/);
     assert.match(cssSource, /background: var\(--white\)/);
     assert.match(cssSource, /\.site-row-actions[\s\S]*?flex-direction: column/);
     assert.match(siteSource, /CIDCO API Configuration \(Optional\)/);
-    assert.match(siteSource, /if \(form\.cidco_api_key\.trim\(\)\)/);
+    assert.match(siteSource, /const hasCredentialInput = isCidco && Boolean\(/);
+    assert.match(siteSource, /hasCredentialInput &&/);
+    assert.match(siteSource, /form\.cidco_api_key\.trim\(\) &&\s*form\.cidco_api_url\.trim\(\) &&\s*form\.public_site_id\.trim\(\)/);
+    assert.match(siteSource, /You can leave all three blank and configure them later\./);
     assert.match(siteSource, /The site was created, but CIDCO credentials were not saved/);
     assert.match(siteSource, /Deactivate/);
     assert.match(siteSource, /Reactivate/);

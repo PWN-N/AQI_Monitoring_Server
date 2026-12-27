@@ -251,7 +251,8 @@ async function submitDailyCsv(date, siteId = null) {
         failed: 0,
         skipped: 0,
         missingCredentials: 0,
-        unknown: 0
+        unknown: 0,
+        configurationPending: 0
     };
 
     try {
@@ -259,11 +260,9 @@ async function submitDailyCsv(date, siteId = null) {
         if (siteId !== null && (typeof siteId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(siteId))) {
             return { success: false, message: "Invalid site ID." };
         }
-        const activeSiteIds = new Set(
-            db.prepare("SELECT site_id FROM sites WHERE is_active = 1 AND is_deleted = 0").all().map(site => site.site_id)
-        );
+        const activeSites = new Map(db.prepare("SELECT site_id, government_authority FROM sites WHERE is_active = 1 AND is_deleted = 0").all().map(site => [site.site_id, site.government_authority || "CIDCO"]));
         const readings = getDailyReadingsForSubmission(date, siteId)
-            .filter(reading => activeSiteIds.has(reading.site_id));
+            .filter(reading => activeSites.has(reading.site_id));
 
         results.total = readings.length;
 
@@ -276,7 +275,7 @@ async function submitDailyCsv(date, siteId = null) {
         }
 
         console.log(
-            `Starting CIDCO submission for ${date}. Total: ${readings.length}`
+            `Starting authority-aware submission for ${date}. Total: ${readings.length}`
         );
 
         // Process each reading individually
@@ -284,6 +283,20 @@ async function submitDailyCsv(date, siteId = null) {
             const readingId = createReadingId(reading);
 
             const previousStatus = getReadingStatus(readingId);
+            const authority = activeSites.get(reading.site_id);
+
+            if (authority === "NMMC") {
+                if (previousStatus?.status !== "configuration_pending") {
+                    updateReadingStatus(readingId, { date, siteId: reading.site_id, deviceId: reading.device_id, timestamp: reading.timestamp, authority, status: "configuration_pending", attempts: previousStatus?.attempts || 0, lastError: "NMMC integration configuration pending official API documentation." });
+                }
+                results.configurationPending++;
+                continue;
+            }
+            if (authority !== "CIDCO") {
+                results.failed++;
+                updateReadingStatus(readingId, { date, siteId: reading.site_id, deviceId: reading.device_id, timestamp: reading.timestamp, authority, status: "failed", attempts: previousStatus?.attempts || 0, lastError: "Unsupported government authority." });
+                continue;
+            }
 
             // --------------------------------
             // Skip already submitted readings
@@ -543,7 +556,7 @@ async function submitDailyCsv(date, siteId = null) {
         // ====================================
 
         console.log(
-            `CIDCO submission completed for ${date}:`,
+            `Authority-aware submission completed for ${date}:`,
             results
         );
 
@@ -551,7 +564,7 @@ async function submitDailyCsv(date, siteId = null) {
             success:
                 results.failed === 0 &&
                 results.unknown === 0 &&
-                results.missingCredentials === 0,
+                results.missingCredentials === 0 && results.configurationPending === 0,
 
             message:
                 "Daily CSV submission processing completed.",
@@ -601,7 +614,8 @@ function getDailySubmissionStats(date, siteId = null) {
 
         unknown: records.filter(
             record => record.status === "unknown"
-        ).length
+        ).length,
+        configurationPending: records.filter(record => record.status === "configuration_pending").length
     };
 }
 

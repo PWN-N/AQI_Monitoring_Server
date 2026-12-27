@@ -474,13 +474,14 @@ function Dashboard({ user, onLogout }) {
   const failedCount = submissionStats.failed || 0;
   const processingCount = submissionStats.processing || 0;
   const unknownCount = submissionStats.unknown || 0;
+  const configurationPendingCount = submissionStats.configurationPending || 0;
 
   const pendingCount = Math.max(
-    readings.length -
+      readings.length -
       submittedCount -
       failedCount -
       processingCount -
-      unknownCount,
+      unknownCount - configurationPendingCount,
     0
   );
 
@@ -815,6 +816,13 @@ function Dashboard({ user, onLogout }) {
                   <strong>{pendingCount}</strong>
                 </article>
 
+                {configurationPendingCount > 0 && (
+                  <article className="cidco-stat">
+                    <span>Configuration Pending</span>
+                    <strong>{configurationPendingCount}</strong>
+                  </article>
+                )}
+
                 <article className="cidco-stat">
                   <span>Failed</span>
                   <strong>{failedCount}</strong>
@@ -825,6 +833,12 @@ function Dashboard({ user, onLogout }) {
                   <strong>{unknownCount}</strong>
                 </article>
               </div>
+
+              {configurationPendingCount > 0 && (
+                <p className="credential-help" role="status">
+                  NMMC readings are awaiting official API documentation. They have not been submitted and will not be retried automatically.
+                </p>
+              )}
 
               <div className="cidco-action-row">
                 <div>
