@@ -8,6 +8,7 @@ RUN npm ci
 
 COPY . .
 
+RUN npm run lint
 RUN npm run build
 
 FROM nginx:alpine

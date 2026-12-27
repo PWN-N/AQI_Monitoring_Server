@@ -464,70 +464,13 @@ Request body:
 
 ## ⚙️ Environment Configuration
 
-Create a `.env` file in the project root.
+`.env.example` lists the backend variables without credentials. For local development, copy it to `.env` and fill in local values. Production uses the existing `.env` in `/home/ubuntu/aqi-deployment`; do not replace it with a development file.
 
-```env
-# ==================================
-# SERVER CONFIGURATION
-# ==================================
+Required backend values are `JWT_SECRET`, `CIDCO_ENCRYPTION_KEY`, `MQTT_URL`, `MQTT_USERNAME`, and `MQTT_PASSWORD`. `CIDCO_ENCRYPTION_KEY` must be 64 hexadecimal characters and must remain the same key used to encrypt the existing per-site CIDCO credentials. CIDCO API URLs, public site IDs, and API keys are configured per site in the authenticated dashboard and stored encrypted; there are no global `GOV_API_*` settings.
 
-PORT=3000
-NODE_ENV=production
+Compose sets `NODE_ENV=production` and `PORT=3000`. The `AQI_DATA_DIR`, `AQI_DATABASE_PATH`, and `AQI_READINGS_DIR` paths must remain under `/app/data`, which is backed by the persistent `aqi-data` Docker volume. `MQTT_TOPIC` defaults to `airquality/+/sensors`. `PUBLIC_VIEWER_SITE_IDS`, `ALLOWED_ORIGINS`, and automatic CIDCO scheduler settings are optional.
 
-
-# ==================================
-# MQTT CONFIGURATION
-# ==================================
-
-MQTT_URL=mqtts://YOUR_MQTT_BROKER_HOST:8883
-MQTT_USERNAME=YOUR_MQTT_USERNAME
-MQTT_PASSWORD=YOUR_MQTT_PASSWORD
-
-MQTT_TOPIC=airquality/+/sensors
-MQTT_QOS=1
-
-MQTT_RECONNECT_PERIOD=5000
-MQTT_CONNECT_TIMEOUT=30000
-
-
-# ==================================
-# CIDCO API CONFIGURATION
-# ==================================
-
-GOV_API_URL=YOUR_CIDCO_API_ENDPOINT
-GOV_API_KEY=YOUR_CIDCO_API_KEY
-PUBLIC_SITE_ID=YOUR_PUBLIC_SITE_ID
-
-
-# ==================================
-# AUTOMATIC SUBMISSION
-# ==================================
-
-CIDCO_SUBMISSION_ENABLED=false
-CIDCO_SUBMISSION_HOUR=0
-CIDCO_SUBMISSION_MINUTE=15
-```
-
-Replace the placeholder values with the actual credentials and endpoint supplied for your deployment.
-
-| Variable | Description |
-|---|---|
-| `PORT` | Backend listening port. |
-| `MQTT_URL` | MQTT broker URL. |
-| `MQTT_USERNAME` | MQTT authentication username. |
-| `MQTT_PASSWORD` | MQTT authentication password. |
-| `MQTT_TOPIC` | MQTT subscription topic. |
-| `MQTT_QOS` | MQTT Quality of Service level. |
-| `MQTT_RECONNECT_PERIOD` | MQTT reconnection interval in milliseconds. |
-| `MQTT_CONNECT_TIMEOUT` | MQTT connection timeout. |
-| `GOV_API_URL` | CIDCO API endpoint. |
-| `GOV_API_KEY` | CIDCO API key. |
-| `PUBLIC_SITE_ID` | Registered public site identifier. |
-| `CIDCO_SUBMISSION_ENABLED` | Enables or disables automatic submissions. |
-| `CIDCO_SUBMISSION_HOUR` | Scheduled submission hour in IST. |
-| `CIDCO_SUBMISSION_MINUTE` | Scheduled submission minute in IST. |
-
-**Security:** Never commit `.env` files, MQTT passwords, API keys, or production credentials to GitHub.
+Never commit `.env` files, broker credentials, JWT secrets, encryption keys, API keys, database files, or sensor readings.
 
 ---
 

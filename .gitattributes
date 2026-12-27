@@ -1,3 +1,10 @@
+/Docker-compose.yml whitespace=cr-at-eol
+/Dockerfile whitespace=cr-at-eol
+/Jenkinsfile whitespace=cr-at-eol
+/README.md whitespace=cr-at-eol
+/.dockerignore whitespace=cr-at-eol
+/dashboard/.dockerignore whitespace=cr-at-eol
+/dashboard/Dockerfile whitespace=cr-at-eol
 /src/csvSubmissionService.js whitespace=cr-at-eol
 /src/governmentApi.js whitespace=cr-at-eol
 /src/retryWorker.js whitespace=cr-at-eol

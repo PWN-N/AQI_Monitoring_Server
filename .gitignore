@@ -17,6 +17,14 @@ data/
 backups/
 *.csv
 *.log
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
 
 # DOCKER
 *.tar

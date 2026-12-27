@@ -113,19 +113,19 @@ pipeline {
 
                         echo "Validating Docker Compose configuration"
 
-                        docker compose config --quiet
+                        docker compose -f Docker-compose.yml config --quiet
 
                         echo "Pulling latest images"
 
-                        docker compose pull
+                        docker compose -f Docker-compose.yml pull
 
                         echo "Deploying containers"
 
-                        docker compose up -d --remove-orphans
+                        docker compose -f Docker-compose.yml up -d --remove-orphans
 
                         echo "Checking container status"
 
-                        docker compose ps
+                        docker compose -f Docker-compose.yml ps
 
                         echo "Waiting for backend health check"
 

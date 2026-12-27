@@ -1,6 +1,7 @@
 services:
 
   backend:
+    image: pwnnanaware/aqi-backend:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -33,6 +34,7 @@ services:
       start_period: 20s
 
   frontend:
+    image: pwnnanaware/aqi-frontend:latest
     build:
       context: ./dashboard
       dockerfile: Dockerfile

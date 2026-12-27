@@ -25,6 +25,10 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY package*.json ./
 COPY src/ ./src/
 COPY scripts/ ./scripts/
+COPY test/ ./test/
+
+# Gate backend image publication on the full backend test suite.
+RUN npm test
 
 # Create data directories
 RUN mkdir -p /app/data/readings /app/data/logs
