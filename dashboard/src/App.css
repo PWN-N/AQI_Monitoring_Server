@@ -473,6 +473,33 @@ button:disabled {
   font-weight: 600;
 }
 
+.site-form label > small {
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.site-form label > small code {
+  display: inline;
+  padding: 1px 4px;
+  border: 1px solid #dfe4ea;
+  border-radius: 4px;
+  background: #f3f5f8;
+  color: #344256;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.96em;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 .site-form input,
 .site-form textarea {
   width: 100%;
@@ -558,6 +585,11 @@ button:disabled {
   color: inherit;
   font: inherit;
   overflow-wrap: anywhere;
+}
+
+.site-device-cell {
+  min-width: 240px;
+  white-space: normal;
 }
 
 .site-device-list {

@@ -712,7 +712,8 @@ export default function SiteManagement({
               />
               <small>
                 Use the exact <code>device_id</code> configured in firmware.
-                Publish to <code>airquality/{form.site_id || "SITE_ID"}/sensors</code>.
+                {" "}Publish to{" "}
+                <code>airquality/{form.site_id || "SITE_ID"}/sensors</code>.
               </small>
             </label>
 
@@ -987,7 +988,6 @@ export default function SiteManagement({
                 <th>AUTHORITY</th>
                 <th>STATUS</th>
                 <th>DEVICE IDs</th>
-                <th>DEVICE COUNT</th>
                 <th>LAST DEVICE SEEN</th>
                 <th>ACTIONS</th>
               </tr>
@@ -997,13 +997,13 @@ export default function SiteManagement({
 
               {loading ? (
                 <tr>
-                  <td className="table-message" colSpan="9">
+                  <td className="table-message" colSpan="8">
                     Loading sites...
                   </td>
                 </tr>
               ) : sites.length === 0 ? (
                 <tr>
-                  <td className="table-message" colSpan="9">
+                  <td className="table-message" colSpan="8">
                     No sites are registered.
                   </td>
                 </tr>
@@ -1060,7 +1060,7 @@ export default function SiteManagement({
                         </span>
                       </td>
 
-                      <td>
+                      <td className="site-device-cell">
                         {!Object.hasOwn(devicesBySite, site.id) ? (
                           "Loading devices..."
                         ) : siteDevices.length === 0 ? (
@@ -1089,10 +1089,6 @@ export default function SiteManagement({
                             ))}
                           </ul>
                         )}
-                      </td>
-
-                      <td>
-                        {site.device_count ?? siteDevices.length}
                       </td>
 
                       <td>
