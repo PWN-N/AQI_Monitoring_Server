@@ -1110,15 +1110,15 @@ function Dashboard({ user, onLogout }) {
 
                             <td>{reading.device_id}</td>
 
-                            <td className="numeric-cell">{reading.aqi}</td>
+                            <td className="numeric-cell">{reading.aqi ?? "—"}</td>
 
                             <td className="numeric-cell">{reading.pm25}</td>
 
                             <td className="numeric-cell">{reading.pm10}</td>
 
-                            <td>{reading.temperature} °C</td>
+                            <td>{reading.temperature == null ? "—" : `${reading.temperature} °C`}</td>
 
-                            <td>{reading.humidity} %</td>
+                            <td>{reading.humidity == null ? "—" : `${reading.humidity} %`}</td>
 
                             <td>
                               <span className={getStatusClass(status)}>

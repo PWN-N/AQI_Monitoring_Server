@@ -23,6 +23,9 @@ const CSV_COLUMNS = [
     "pm10",
     "temperature",
     "humidity",
+    "SITE",
+    "LONGITUDE",
+    "LATITUDE",
     "received_at"
 ];
 
@@ -108,11 +111,14 @@ function normalizeReading(record) {
         site_id: record.site_id,
         device_id: record.device_id,
         timestamp: record.timestamp,
-        aqi: Number(record.aqi),
-        pm25: Number(record.pm25),
-        pm10: Number(record.pm10),
-        temperature: Number(record.temperature),
-        humidity: Number(record.humidity),
+        aqi: record.aqi === "" || record.aqi == null ? null : Number(record.aqi),
+        pm25: record.pm25 === "" || record.pm25 == null ? null : Number(record.pm25),
+        pm10: record.pm10 === "" || record.pm10 == null ? null : Number(record.pm10),
+        temperature: record.temperature === "" || record.temperature == null ? null : Number(record.temperature),
+        humidity: record.humidity === "" || record.humidity == null ? null : Number(record.humidity),
+        SITE: record.SITE || null,
+        LONGITUDE: record.LONGITUDE === "" || record.LONGITUDE == null ? null : Number(record.LONGITUDE),
+        LATITUDE: record.LATITUDE === "" || record.LATITUDE == null ? null : Number(record.LATITUDE),
         received_at: record.received_at
     };
 }
@@ -324,11 +330,14 @@ function saveReading(reading) {
         siteId,
         reading.device_id,
         reading.timestamp,
-        reading.aqi,
+        reading.aqi ?? "",
         reading.pm25,
         reading.pm10,
-        reading.temperature,
-        reading.humidity,
+        reading.temperature ?? "",
+        reading.humidity ?? "",
+        reading.SITE ?? "",
+        reading.LONGITUDE ?? "",
+        reading.LATITUDE ?? "",
         new Date().toISOString()
     ];
 

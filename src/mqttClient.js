@@ -384,5 +384,6 @@ function startMqttClient() {
 module.exports = {
     startMqttClient,
     createReadingFingerprint,
-    extractSiteIdFromTopic
+    extractSiteIdFromTopic,
+    processIncomingReading
 };

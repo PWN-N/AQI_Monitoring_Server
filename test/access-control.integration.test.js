@@ -37,7 +37,8 @@ Module._load = function loadWithMqttStub(requestName, parent, isMain) {
     if (requestName === "mqtt") return mqttStub;
     return originalModuleLoad.call(this, requestName, parent, isMain);
 };
-const { startMqttClient, extractSiteIdFromTopic } = require("../src/mqttClient");
+const { startMqttClient, extractSiteIdFromTopic, processIncomingReading } = require("../src/mqttClient");
+const { validateSensorData } = require("../src/validation");
 const app = require("../src/server");
 Module._load = originalModuleLoad;
 const { saveReading, initializeCsvStorage, enforceRetention, getDailyReadings } = require("../src/csvStorage");
@@ -820,6 +821,31 @@ test("mixed CIDCO and NMMC authorities preserve per-site dispatch and pending st
     assert.equal(queue.find(item => item.reading.site_id === "SITE_B").attempts, 0);
     assert.equal(queue.find(item => item.reading.site_id === "SITE_A").status, "submitted");
     assert.equal(outbound.filter(item => item.publicSiteId === "PUBLIC_B").length, 0);
+});
+
+test("new PM-only firmware payload validates and persists by wildcard topic site", () => {
+    resetFixtureState();
+    const payload = { site_id: "SITE_A", device_id: "DEVICE_A", SITE: "Construction Site A", LONGITUDE: 72.8777, LATITUDE: 19.076, timestamp: "2026-12-27T09:00:00Z", pm25: 35.5, pm10: 68 };
+    assert.equal(validateSensorData(payload).valid, true);
+    for (const siteId of ["SITE_A", "SITE_B"]) {
+        assert.equal(extractSiteIdFromTopic(`airquality/${siteId}/sensors`), siteId);
+    }
+    processIncomingReading("airquality/SITE_A/sensors", Buffer.from(JSON.stringify(payload)));
+    const saved = getDailyReadings("2026-12-27", "SITE_A").find(item => item.device_id === "DEVICE_A" && item.timestamp === payload.timestamp);
+    assert.ok(saved);
+    assert.equal(saved.aqi, null);
+    assert.equal(saved.temperature, null);
+    assert.equal(saved.humidity, null);
+    assert.equal(saved.pm25, 35.5);
+    assert.equal(saved.LONGITUDE, 72.8777);
+    assert.equal(saved.LATITUDE, 19.076);
+    assert.equal(getDailyReadings("2026-12-27", "SITE_B").some(item => item.timestamp === payload.timestamp), false);
+    assert.equal(validateSensorData({ ...payload, LONGITUDE: 181 }).valid, false);
+    assert.equal(validateSensorData({ ...payload, LATITUDE: -91 }).valid, false);
+    assert.equal(validateSensorData({ ...payload, timestamp: "bad" }).valid, false);
+    assert.equal(validateSensorData({ ...payload, pm25: -1 }).valid, false);
+    assert.equal(validateSensorData({ ...payload, pm10: undefined }).valid, false);
+    processIncomingReading("airquality/SITE_B/sensors", Buffer.from(JSON.stringify(payload)));
 });
 
 test("frontend build and source expose the requested role controls", async () => {

@@ -1,3 +1,6 @@
 /src/csvSubmissionService.js whitespace=cr-at-eol
 /src/governmentApi.js whitespace=cr-at-eol
 /src/retryWorker.js whitespace=cr-at-eol
+/src/csvStorage.js whitespace=cr-at-eol
+/src/mqttClient.js whitespace=cr-at-eol
+/src/validation.js whitespace=cr-at-eol

@@ -4,12 +4,9 @@ const db = require("./auth/database");
 const REQUIRED_FIELDS = [
     "site_id",
     "device_id",
-    "timestamp",
-    "aqi",
     "pm25",
     "pm10",
-    "temperature",
-    "humidity"
+    "timestamp"
 ];
 
 function isValidISO8601(value) {
@@ -84,13 +81,7 @@ function validateSensorData(data) {
         );
     }
 
-    const numericFields = [
-        "aqi",
-        "pm25",
-        "pm10",
-        "temperature",
-        "humidity"
-    ];
+    const numericFields = ["pm25", "pm10"];
 
     for (const field of numericFields) {
         if (
@@ -105,14 +96,6 @@ function validateSensorData(data) {
         return { valid: false, errors };
     }
 
-    if (
-        !Number.isInteger(data.aqi) ||
-        data.aqi < 0 ||
-        data.aqi > 500
-    ) {
-        errors.push("aqi must be an integer between 0 and 500");
-    }
-
     if (data.pm25 < 0) {
         errors.push("pm25 cannot be negative");
     }
@@ -121,22 +104,22 @@ function validateSensorData(data) {
         errors.push("pm10 cannot be negative");
     }
 
-    if (data.pm25 > data.pm10) {
-        errors.push("pm25 should not exceed pm10");
+    if (data.aqi !== undefined && data.aqi !== null && (!Number.isInteger(data.aqi) || data.aqi < 0 || data.aqi > 500)) {
+        errors.push("aqi must be an integer between 0 and 500");
     }
-
-    if (
-        data.temperature < -40 ||
-        data.temperature > 85
-    ) {
+    if (data.temperature !== undefined && data.temperature !== null && (typeof data.temperature !== "number" || !Number.isFinite(data.temperature) || data.temperature < -40 || data.temperature > 85)) {
         errors.push("temperature is outside the accepted range");
     }
-
-    if (
-        data.humidity < 0 ||
-        data.humidity > 100
-    ) {
+    if (data.humidity !== undefined && data.humidity !== null && (typeof data.humidity !== "number" || !Number.isFinite(data.humidity) || data.humidity < 0 || data.humidity > 100)) {
         errors.push("humidity must be between 0 and 100");
+    }
+    if (data.SITE !== undefined && (typeof data.SITE !== "string" || !data.SITE.trim() || data.SITE.length > 200)) {
+        errors.push("SITE must be a non-empty site name");
+    }
+    for (const [field, min, max] of [["LONGITUDE", -180, 180], ["LATITUDE", -90, 90]]) {
+        if (data[field] !== undefined && (typeof data[field] !== "number" || !Number.isFinite(data[field]) || data[field] < min || data[field] > max)) {
+            errors.push(`${field} must be a valid coordinate between ${min} and ${max}`);
+        }
     }
 
     return {
