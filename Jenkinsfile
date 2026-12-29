@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -8,12 +7,22 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    parameters {
+        booleanParam(
+            name: 'DEPLOY_TO_EC2',
+            defaultValue: false,
+            description: 'Deploy to AWS EC2 after successful Docker image push'
+        )
+    }
+
     environment {
         DOCKER_ID = 'pwnnanaware'
 
         BACKEND  = "${DOCKER_ID}/aqi-backend"
         FRONTEND = "${DOCKER_ID}/aqi-frontend"
 
+        // Existing EC2 configuration.
+        // Deployment remains disabled by default.
         EC2_HOST = '13.207.247.125'
         EC2_USER = 'ubuntu'
         EC2_DIR  = '/home/ubuntu/aqi-deployment'
@@ -32,37 +41,41 @@ pipeline {
             }
         }
 
-        // 2. BUILD
+        // 2. BUILD BACKEND AND FRONTEND
 
         stage('Build') {
             steps {
-                echo 'Building backend image'
+                echo 'Building backend Docker image'
 
                 sh '''
+                    set -e
+
                     docker build \
-                    -t $BACKEND:$BUILD_NUMBER \
-                    -t $BACKEND:latest \
-                    -f Dockerfile .
+                        -t $BACKEND:$BUILD_NUMBER \
+                        -t $BACKEND:latest \
+                        -f Dockerfile .
                 '''
 
-                echo 'Building frontend image'
+                echo 'Building frontend Docker image'
 
                 sh '''
+                    set -e
+
                     docker build \
-                    -t $FRONTEND:$BUILD_NUMBER \
-                    -t $FRONTEND:latest \
-                    -f dashboard/Dockerfile ./dashboard
+                        -t $FRONTEND:$BUILD_NUMBER \
+                        -t $FRONTEND:latest \
+                        -f dashboard/Dockerfile ./dashboard
                 '''
             }
         }
 
-        // 3. PUSH
+        // 3. PUSH TO DOCKER HUB
 
-        stage('Push') {
+        stage('Push to Docker Hub') {
             steps {
                 withCredentials([
                     usernamePassword(
-                        credentialsId: 'dockerhub-credentials',
+                        credentialsId: 'aqiDockerhubCredentials',
                         usernameVariable: 'DOCKER_USERNAME',
                         passwordVariable: 'DOCKER_PASSWORD'
                     )
@@ -74,7 +87,9 @@ pipeline {
                         trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
                         echo "$DOCKER_PASSWORD" |
-                        docker login -u "$DOCKER_USERNAME" --password-stdin
+                            docker login \
+                                -u "$DOCKER_USERNAME" \
+                                --password-stdin
 
                         docker push $BACKEND:$BUILD_NUMBER
                         docker push $BACKEND:latest
@@ -86,13 +101,19 @@ pipeline {
             }
         }
 
-        // 4. DEPLOY
+        // 4. OPTIONAL AWS DEPLOYMENT
 
         stage('Deploy to AWS EC2') {
-            steps {
-                echo 'Deploying AQI application to production EC2'
+            when {
+                expression {
+                    params.DEPLOY_TO_EC2 == true
+                }
+            }
 
-                sshagent(credentials: ['ec2-ssh-key']) {
+            steps {
+                echo 'Deploying AQI application to AWS EC2'
+
+                sshagent(credentials: ['aqi-ec2-ssh-key']) {
 
                     sh '''
                         set -e
@@ -107,7 +128,7 @@ pipeline {
 
                         EC2_DIR="$1"
 
-                        echo "Connected to production EC2"
+                        echo "Connected to EC2"
 
                         cd "$EC2_DIR"
 
@@ -115,7 +136,7 @@ pipeline {
 
                         docker compose -f Docker-compose.yml config --quiet
 
-                        echo "Pulling latest images"
+                        echo "Pulling latest Docker images"
 
                         docker compose -f Docker-compose.yml pull
 
@@ -128,6 +149,8 @@ pipeline {
                         docker compose -f Docker-compose.yml ps
 
                         echo "Waiting for backend health check"
+
+                        STATUS="starting"
 
                         for attempt in $(seq 1 30); do
 
@@ -170,6 +193,7 @@ REMOTE
     }
 
     post {
+
         success {
             echo 'AQI CI/CD pipeline completed successfully!'
         }
@@ -179,7 +203,7 @@ REMOTE
         }
 
         always {
-            echo 'AQI deployment pipeline execution finished.'
+            echo 'AQI pipeline execution finished.'
         }
     }
 }
