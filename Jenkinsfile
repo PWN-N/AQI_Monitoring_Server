@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -21,16 +22,12 @@ pipeline {
         BACKEND  = "${DOCKER_ID}/aqi-backend"
         FRONTEND = "${DOCKER_ID}/aqi-frontend"
 
-        // Existing EC2 configuration.
-        // Deployment remains disabled by default.
         EC2_HOST = '13.207.247.125'
         EC2_USER = 'ubuntu'
         EC2_DIR  = '/home/ubuntu/aqi-deployment'
     }
 
     stages {
-
-        // 1. CHECKOUT
 
         stage('Checkout') {
             steps {
@@ -40,8 +37,6 @@ pipeline {
                     url: 'https://github.com/PWN-N/AQI_Monitoring_Server.git'
             }
         }
-
-        // 2. BUILD BACKEND AND FRONTEND
 
         stage('Build') {
             steps {
@@ -68,8 +63,6 @@ pipeline {
                 '''
             }
         }
-
-        // 3. PUSH TO DOCKER HUB
 
         stage('Push to Docker Hub') {
             steps {
@@ -101,7 +94,23 @@ pipeline {
             }
         }
 
-        // 4. OPTIONAL AWS DEPLOYMENT
+        stage('Verify EC2 SSH') {
+            steps {
+                echo 'Verifying SSH connectivity to AQI EC2 instance'
+
+                sshagent(credentials: ['aqi-ec2-ssh-key']) {
+                    sh '''
+                        set -e
+
+                        ssh \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$EC2_USER@$EC2_HOST" \
+                            "hostname && whoami"
+                    '''
+                }
+            }
+        }
 
         stage('Deploy to AWS EC2') {
             when {
@@ -114,7 +123,6 @@ pipeline {
                 echo 'Deploying AQI application to AWS EC2'
 
                 sshagent(credentials: ['aqi-ec2-ssh-key']) {
-
                     sh '''
                         set -e
 
@@ -168,8 +176,11 @@ pipeline {
                         done
 
                         if [ "$STATUS" != "healthy" ]; then
+
                             echo "Backend health verification failed"
+
                             docker logs --tail 100 aqi-backend
+
                             exit 1
                         fi
 
@@ -193,7 +204,6 @@ REMOTE
     }
 
     post {
-
         success {
             echo 'AQI CI/CD pipeline completed successfully!'
         }
