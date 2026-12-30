@@ -5,7 +5,45 @@ import UserManagement from "./userManagement";
 import SiteManagement from "./siteManagement";
 import DeviceOperations from "./deviceOperations";
 import CustomSelect from "./CustomSelect";
+import {
+  ADDITIONAL_READING_COLUMNS,
+  DEFAULT_ADDITIONAL_COLUMNS,
+  MAIN_READING_COLUMNS,
+  READING_DETAIL_GROUPS,
+  filterReadings,
+  findSubmissionRecord,
+  formatReadingValue,
+} from "./readingPresentation";
 import "./App.css";
+
+function ReadingDetails({ reading, submission }) {
+  const groups = READING_DETAIL_GROUPS.map((group) => ({
+    ...group,
+    fields: group.fields.filter(([, key, source]) => {
+      if (source === "submission") return submission && Object.hasOwn(submission, key);
+      return Object.hasOwn(reading, key);
+    }),
+  })).filter((group) => group.fields.length > 0);
+
+  return (
+    <details className="reading-details">
+      <summary>View details</summary>
+      <div className="reading-details-groups">
+        {groups.map((group) => (
+          <section className="reading-details-group" key={group.title}>
+            <h3>{group.title}</h3>
+            <dl>
+              {group.fields.map(([label, key, source]) => {
+                const value = source === "submission" ? submission[key] : reading[key];
+                return <div key={key}><dt>{label}</dt><dd>{formatReadingValue(key, value)}</dd></div>;
+              })}
+            </dl>
+          </section>
+        ))}
+      </div>
+    </details>
+  );
+}
 
 function Icon({ name, size = 18 }) {
   const paths = {
@@ -110,6 +148,11 @@ function Dashboard({ user, onLogout }) {
   const [selectedDate, setSelectedDate] = useState("");
   const [readings, setReadings] = useState([]);
   const [search, setSearch] = useState("");
+  const [siteFilter, setSiteFilter] = useState("all");
+  const [minimumAqi, setMinimumAqi] = useState("");
+  const [maximumAqi, setMaximumAqi] = useState("");
+  const [submissionFilter, setSubmissionFilter] = useState("all");
+  const [visibleAdditionalColumns, setVisibleAdditionalColumns] = useState(DEFAULT_ADDITIONAL_COLUMNS);
 
   const [loading, setLoading] = useState(true);
   const [submissionLoading, setSubmissionLoading] = useState(false);
@@ -168,6 +211,10 @@ function Dashboard({ user, onLogout }) {
     setSubmissionRecords([]);
     setSubmissionStats({ submitted: 0, failed: 0, processing: 0, unknown: 0 });
     setSearch("");
+    setSiteFilter("all");
+    setMinimumAqi("");
+    setMaximumAqi("");
+    setSubmissionFilter("all");
     setError("");
     setSubmissionError("");
     setSubmissionMessage("");
@@ -458,26 +505,36 @@ function Dashboard({ user, onLogout }) {
   }, [fetchDates, fetchReadings, selectedDate]);
 
   const filteredReadings = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    return filterReadings(readings, {
+      search,
+      siteId: siteFilter,
+      minAqi: minimumAqi,
+      maxAqi: maximumAqi,
+      submissionStatus: submissionFilter,
+      submissionRecords,
+    });
+  }, [readings, search, siteFilter, minimumAqi, maximumAqi, submissionFilter, submissionRecords]);
 
-    if (!query) return readings;
+  const readingSites = useMemo(
+    () => [...new Set(readings.map((reading) => reading.site_id).filter(Boolean))].sort(),
+    [readings],
+  );
+  const availableSubmissionStatuses = useMemo(
+    () => [...new Set(["pending", ...submissionRecords.map((record) => record.status).filter(Boolean)])].sort(),
+    [submissionRecords],
+  );
+  const visibleReadingColumns = useMemo(() => [
+    ...MAIN_READING_COLUMNS,
+    ...ADDITIONAL_READING_COLUMNS.filter((column) => visibleAdditionalColumns.includes(column.key)),
+  ], [visibleAdditionalColumns]);
 
-    return readings.filter((reading) =>
-      [
-        reading.device_id,
-        reading.site_id,
-        reading.timestamp,
-        reading.aqi,
-        reading.pm25,
-        reading.pm10,
-        reading.temperature,
-        reading.humidity,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
-    );
-  }, [readings, search]);
+  function setAllReadingColumns() {
+    setVisibleAdditionalColumns(ADDITIONAL_READING_COLUMNS.map((column) => column.key));
+  }
+
+  function resetReadingColumns() {
+    setVisibleAdditionalColumns(DEFAULT_ADDITIONAL_COLUMNS);
+  }
 
   const submittedCount = submissionStats.submitted || 0;
   const failedCount = submissionStats.failed || 0;
@@ -522,13 +579,7 @@ function Dashboard({ user, onLogout }) {
   }
 
   function getStatus(reading) {
-    return (
-      submissionRecords.find(
-        (record) =>
-          record.timestamp === reading.timestamp &&
-          record.deviceId === reading.device_id
-      )?.status || "pending"
-    );
+    return findSubmissionRecord(reading, submissionRecords)?.status || "pending";
   }
 
   function getStatusClass(status) {
@@ -1082,37 +1133,77 @@ function Dashboard({ user, onLogout }) {
                 </div>
               </div>
 
+              <div className="reading-filter-toolbar">
+                <label className="reading-filter-field">
+                  <span>Site ID</span>
+                  <select value={siteFilter} onChange={(event) => setSiteFilter(event.target.value)}>
+                    <option value="all">All sites in report</option>
+                    {readingSites.map((site) => <option key={site} value={site}>{site}</option>)}
+                  </select>
+                </label>
+                <label className="reading-filter-field">
+                  <span>Minimum AQI</span>
+                  <input type="number" min="0" max="500" step="1" value={minimumAqi} onChange={(event) => setMinimumAqi(event.target.value)} placeholder="No minimum" />
+                </label>
+                <label className="reading-filter-field">
+                  <span>Maximum AQI</span>
+                  <input type="number" min="0" max="500" step="1" value={maximumAqi} onChange={(event) => setMaximumAqi(event.target.value)} placeholder="No maximum" />
+                </label>
+                <label className="reading-filter-field">
+                  <span>CIDCO Status</span>
+                  <select value={submissionFilter} onChange={(event) => setSubmissionFilter(event.target.value)}>
+                    <option value="all">All statuses</option>
+                    {availableSubmissionStatuses.map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+                  </select>
+                </label>
+                <details className="reading-column-picker">
+                  <summary>Columns ({visibleReadingColumns.length} visible)</summary>
+                  <div className="reading-column-menu">
+                    <div className="reading-column-actions">
+                      <button type="button" onClick={setAllReadingColumns}>Show All Columns</button>
+                      <button type="button" onClick={resetReadingColumns}>Reset</button>
+                    </div>
+                    {ADDITIONAL_READING_COLUMNS.map((column) => (
+                      <label key={column.key}>
+                        <input
+                          type="checkbox"
+                          checked={visibleAdditionalColumns.includes(column.key)}
+                          onChange={(event) => setVisibleAdditionalColumns((current) => event.target.checked
+                            ? [...current, column.key]
+                            : current.filter((key) => key !== column.key))}
+                        />
+                        {column.label}
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              </div>
+
               {error && (
                 <div className="error-banner" role="alert">
                   {error}
                 </div>
               )}
 
-              <div className="table-scroll">
-                <table className="data-table">
+              <div className="table-scroll readings-table-scroll">
+                <table className="data-table readings-data-table">
                   <thead>
                     <tr>
-                      <th>TIME</th>
-                      <th>DEVICE ID</th>
-                      <th>AQI</th>
-                      <th>PM2.5</th>
-                      <th>PM10</th>
-                      <th>TEMPERATURE</th>
-                      <th>HUMIDITY</th>
-                      <th>CIDCO STATUS</th>
+                      {visibleReadingColumns.map((column) => <th key={column.key} scope="col">{column.label}</th>)}
+                      <th scope="col">Details</th>
                     </tr>
                   </thead>
 
                   <tbody>
                     {loading ? (
                       <tr>
-                        <td colSpan="8" className="table-message">
+                        <td colSpan={visibleReadingColumns.length + 1} className="table-message">
                           Loading readings...
                         </td>
                       </tr>
                     ) : filteredReadings.length === 0 ? (
                       <tr>
-                        <td colSpan="8" className="table-message">
+                        <td colSpan={visibleReadingColumns.length + 1} className="table-message">
                           {readings.length === 0
                             ? "No readings available for this date."
                             : "No matching readings found."}
@@ -1121,32 +1212,20 @@ function Dashboard({ user, onLogout }) {
                     ) : (
                       filteredReadings.map((reading, index) => {
                         const status = getStatus(reading);
+                        const submission = findSubmissionRecord(reading, submissionRecords);
 
                         return (
                           <tr
                             key={`${reading.device_id || "device"}-${reading.timestamp || index}`}
                           >
-                            <td className="timestamp-cell">
-                              {formatTime(reading.timestamp)}
-                            </td>
-
-                            <td>{reading.device_id}</td>
-
-                            <td className="numeric-cell">{reading.aqi ?? "—"}</td>
-
-                            <td className="numeric-cell">{reading.pm25}</td>
-
-                            <td className="numeric-cell">{reading.pm10}</td>
-
-                            <td>{reading.temperature == null ? "—" : `${reading.temperature} °C`}</td>
-
-                            <td>{reading.humidity == null ? "—" : `${reading.humidity} %`}</td>
-
-                            <td>
-                              <span className={getStatusClass(status)}>
-                                {status}
-                              </span>
-                            </td>
+                            {visibleReadingColumns.map((column) => (
+                              <td key={column.key} className={column.key === "timestamp" ? "timestamp-cell" : ["aqi", "pm25", "pm10", "pm25_raw", "pm10_raw", "LATITUDE", "LONGITUDE", "calibration_version"].includes(column.key) ? "numeric-cell" : undefined} title={column.key === "timestamp" || column.key === "received_at" ? reading[column.key] || "" : undefined}>
+                                {column.key === "cidco_status"
+                                  ? <span className={getStatusClass(status)}>{status}</span>
+                                  : formatReadingValue(column.key, reading[column.key])}
+                              </td>
+                            ))}
+                            <td><ReadingDetails reading={reading} submission={submission} /></td>
                           </tr>
                         );
                       })
@@ -1154,6 +1233,34 @@ function Dashboard({ user, onLogout }) {
                   </tbody>
                 </table>
               </div>
+
+              <div className="readings-card-list">
+                {filteredReadings.map((reading, index) => {
+                  const status = getStatus(reading);
+                  const submission = findSubmissionRecord(reading, submissionRecords);
+                  return (
+                    <article className="reading-card" key={`mobile-${reading.device_id || "device"}-${reading.timestamp || index}`}>
+                      <div className="reading-card-heading">
+                        <div><span className="reading-card-label">Device</span><strong title={reading.device_id}>{formatReadingValue("device_id", reading.device_id)}</strong></div>
+                        <span className={getStatusClass(status)}>{status}</span>
+                      </div>
+                      <p className="reading-card-time"><strong>Sensor timestamp</strong>{formatReadingValue("timestamp", reading.timestamp)}</p>
+                      <dl className="reading-card-metrics">
+                        {["site_id", "aqi", "pm25", "pm10", "temperature", "humidity"].map((key) => {
+                          const label = MAIN_READING_COLUMNS.find((column) => column.key === key)?.label || key;
+                          return <div key={key}><dt>{label}</dt><dd>{formatReadingValue(key, reading[key])}</dd></div>;
+                        })}
+                      </dl>
+                      <ReadingDetails reading={reading} submission={submission} />
+                    </article>
+                  );
+                })}
+              </div>
+              {(loading || filteredReadings.length === 0) && (
+                <div className="readings-mobile-message">
+                  {loading ? "Loading readings…" : readings.length === 0 ? "No readings available for this date." : "No matching readings found."}
+                </div>
+              )}
 
               <div className="table-footer">
                 <span>

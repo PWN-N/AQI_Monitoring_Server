@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "test:source": "node --test test/role-controls.test.js",
+    "test:source": "node --test test/role-controls.test.js test/readings-presentation.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
