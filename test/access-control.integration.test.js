@@ -886,7 +886,10 @@ test("MQTT startup subscribes to the configured pattern and validates site/devic
     assert.equal(returnedClient, client);
     assert.equal(connectedUrl, "mqtts://fixture.invalid");
     client.emit("connect", { sessionPresent: false, returnCode: 0 });
-    assert.equal(subscribedTopic, "airquality/+/sensors");
+    assert.deepEqual(subscribedTopic, [
+        "airquality/+/sensors",
+        "airquality/+/devices/+/status"
+    ]);
     assert.equal(subscribedOptions.qos, 1);
 
     const validReading = {

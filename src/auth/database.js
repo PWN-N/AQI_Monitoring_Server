@@ -16,6 +16,35 @@ const db = new Database(
 // Enable foreign keys
 db.pragma("foreign_keys = ON");
 
+// Durable sensor history and device workflow tables live beside the existing
+// identity/site database. CREATE IF NOT EXISTS keeps upgrades safe for the
+// persistent Docker volume and is also mirrored by migration 005.
+db.exec(`
+    CREATE TABLE IF NOT EXISTS sensor_readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        site_id TEXT,
+        device_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        aqi INTEGER,
+        pm25 REAL,
+        pm10 REAL,
+        pm25_raw INTEGER,
+        pm10_raw INTEGER,
+        calibration_version INTEGER,
+        temperature REAL,
+        humidity REAL,
+        SITE TEXT,
+        LONGITUDE REAL,
+        LATITUDE REAL,
+        received_at TEXT NOT NULL,
+        UNIQUE(device_id, timestamp)
+    );
+    CREATE INDEX IF NOT EXISTS idx_sensor_readings_site_timestamp
+        ON sensor_readings(site_id, timestamp);
+    CREATE INDEX IF NOT EXISTS idx_sensor_readings_device_timestamp
+        ON sensor_readings(device_id, timestamp);
+`);
+
 // Create users table
 db.exec(`
     CREATE TABLE IF NOT EXISTS users (

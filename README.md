@@ -220,6 +220,162 @@ airquality/SITE003/sensors
 
 The payload illustrates the fields used by the backend's storage and CIDCO integration logic.
 
+New firmware may additionally send integer `pm25_raw`, `pm10_raw` and
+`calibration_version` fields. The raw values are stored separately from the
+firmware-corrected `pm25` and `pm10` values; the server does not recalibrate
+incoming readings. SQLite enforces uniqueness for `(device_id, timestamp)`.
+The timestamp remains the device-provided timestamp, including late readings.
+New rows are stored in SQLite for calibration queries and mirrored to the
+existing site/day CSV files for reporting and CIDCO submission.
+
+---
+
+## Remote Device Operations
+
+The operations dashboard reuses the existing login cookie, site scoping and
+admin/operator roles. Status and operation state are stored in the existing
+`auth.sqlite` database and survive container restarts through the `aqi-data`
+volume.
+
+### MQTT topics
+
+| Direction | Topic | QoS | Retained |
+|---|---|---:|---:|
+| Device to server | `airquality/{SITE_ID}/sensors` | configured `MQTT_QOS` | device choice |
+| Device to server | `airquality/{SITE_ID}/devices/{DEVICE_ID}/status` | 1 | no |
+| Server to device | `airquality/{SITE_ID}/devices/{DEVICE_ID}/config` | 1 | yes |
+| Server to device | `airquality/{SITE_ID}/devices/{DEVICE_ID}/ota` | 1 | yes |
+
+Sensor readings retain the existing required `site_id`, `device_id`, `timestamp`,
+`pm25` and `pm10` fields. Optional `pm25_raw`, `pm10_raw`, and
+`calibration_version` fields must be whole numbers when present. `SITE`,
+`LONGITUDE`, `LATITUDE`, `aqi`, `temperature` and `humidity` remain nullable.
+Null coordinates stay null.
+
+### Device status contract
+
+The repository did not contain `message-for-aws-handler.pdf` or another
+firmware integration contract when this feature was implemented. Status parsing
+is isolated in `src/devices/deviceStatusAdapter.js`. Its provisional mapping
+expects `site_id` (string), `device_id` (string), `timestamp` (date string),
+`firmware_version` (string), `calibration_version` (integer),
+`calibration_requested_version` (integer), `calibration_result`, `ota_result`,
+`sensor_health`, and `sd_card_health`. The last four values accept strings or
+objects and are retained as JSON. Confirm exact field names, casing, allowed
+values, and timestamp semantics with the firmware team before deployment.
+`calibration_result` should identify `applied` or `rejected` for the matching
+`calibration_requested_version`. OTA acknowledgement must identify `success`,
+`failed`, or `rolled_back`; success is accepted only when
+`firmware_version` matches the rollout target. A device is online for 30
+minutes after the server receives a valid status message.
+
+### Calibration workflow
+
+An authorized user selects a target device, the shared reference device, a
+start/end time, and settling minutes. The service drops the initial settling
+period, rounds timestamps down to UTC minutes, averages readings within each
+minute, and matches only minutes present for both devices. It averages those
+matched minute values. Offsets are reference corrected average minus target raw
+average. Variation is sample standard deviation (`n - 1`) of the matched
+minute-by-minute offsets. Results under `CALIBRATION_MIN_MATCHED_MINUTES` and
+variation above `CALIBRATION_MAX_VARIATION` produce warnings. A calculation
+creates `pending_approval`; it never publishes automatically. Only an admin
+can approve and publish. Slopes remain 1.0 and offsets must be within -200 to
+200.
+
+Configuration payload:
+
+```json
+{
+  "device_id": "DEVICE_001",
+  "site_id": "SITE_001",
+  "config_version": 2,
+  "pm25_slope": 1.0,
+  "pm25_offset": -8.0,
+  "pm10_slope": 1.0,
+  "pm10_offset": -5.0
+}
+```
+
+The configuration is persisted pending before publish. Version allocation is
+serialized and increments beyond the last reported and queued version. MQTT
+PUBACK means only `published`; status must report the matching requested
+version as applied or rejected before the run is finalized.
+
+### Firmware and OTA workflow
+
+Set `AWS_REGION`, `AWS_S3_BUCKET`, and optionally `AWS_S3_FIRMWARE_PREFIX`.
+Grant the backend execution role `s3:PutObject` and `s3:GetObject` for the
+firmware prefix. The AWS SDK uses the standard credential chain; no AWS keys
+belong in `.env` or source. Upload a binary as
+`POST /api/ota/firmware` with `Content-Type: application/octet-stream` and
+`X-Firmware-Version: 1.2.0`. Each upload receives a unique immutable S3 object
+key and a SHA-256 computed from the uploaded bytes. Presigned HTTPS URL expiry
+is controlled by `OTA_URL_EXPIRY_SECONDS` (3600–604800 seconds); offline
+devices must fetch within that lifetime. The backend republishes a fresh
+retained URL at 75% of the expiry window and after MQTT reconnects. If the
+backend and broker are both unavailable beyond the URL lifetime, inspect the
+device result and restart that device's deployment to generate a fresh URL.
+
+OTA payload:
+
+```json
+{
+  "device_id": "DEVICE_001",
+  "site_id": "SITE_001",
+  "version": "1.2.0",
+  "url": "https://example.com/aqi_firmware.bin",
+  "sha256": "64-character-SHA256-checksum"
+}
+```
+
+Deployments default to one device. Site/global rollouts require admin access
+and explicit confirmation, and publish to one device at a time. The next device
+starts only after verified success. Failure, rollback, or a mismatched reported
+firmware version stops the rollout and records an administrator alert in logs.
+
+### API endpoints
+
+| Method | Endpoint | Access |
+|---|---|---|
+| GET | `/api/devices/status` | authenticated, site scoped |
+| GET | `/api/devices/:deviceId/status` | authenticated, site scoped |
+| POST | `/api/calibration/calculate` | authenticated admin/operator, target scoped |
+| GET | `/api/calibration` and `/api/calibration/:id` | authenticated, site scoped |
+| POST | `/api/calibration/:id/approve` | admin |
+| POST | `/api/calibration/:id/reject` | admin |
+| POST | `/api/calibration/:id/publish` | admin, approved run only |
+| GET | `/api/calibration/:id/history` | authenticated, site scoped |
+| POST | `/api/ota/firmware` | admin |
+| GET | `/api/ota/firmware` | authenticated |
+| POST | `/api/ota/deploy` | authenticated; admin confirmation for site/global |
+| GET | `/api/ota/deployments` and `/api/ota/deployments/:id` | authenticated, site scoped |
+
+### Migrations, tests and deployment
+
+The backend applies idempotent `CREATE TABLE IF NOT EXISTS` setup when it
+opens the existing SQLite database. The explicit migration scripts are
+`scripts/migrations/005_reading_history.js`, `006_device_status.js`, and
+`007_calibration_ota.js`; run `npm run migrate` for an explicit migration
+pass. Existing CSV data and Docker volume contents are preserved. Historical
+CSV rows remain reportable; only new rows have raw fields in SQLite unless
+historical data is imported separately.
+
+Run `npm test`, `npm run build` in `dashboard`, and `docker compose build` in
+the deployment environment. For ESP32/EMQX integration, first publish a
+reading with null coordinates and raw fields, replay it and a late timestamp,
+then publish status messages and verify online/offline transitions. Approve a
+calibration in the dashboard and verify that the config topic is retained and
+QoS 1; confirm applied/rejected status behavior. Finally upload a test firmware
+to a non-production S3 bucket and test one device before any broader staged
+rollout.
+
+The MQTT connection remains centralized in `src/mqttClient.js`; HTTP actions
+and MQTT callbacks share the calibration/OTA services. The MQTT integration
+owner should confirm broker ACL permissions for the status subscription and
+retained config/OTA publications. The firmware team must confirm the status
+field contract above before enabling the workflow in production.
+
 ---
 
 ## 💾 Data Storage and Retention

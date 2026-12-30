@@ -1,5 +1,17 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
 
+.operations-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 16px 0 22px;
+}
+.operations-form label { display: grid; gap: 6px; min-width: 150px; color: var(--text-secondary); font-size: 12px; }
+.operations-form input, .operations-form select { min-height: 38px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--black); background: var(--white); }
+.report-panel .table-wrap { overflow-x: auto; }
+.report-panel table { min-width: 900px; }
+
 :root {
   font-family: "Inter", sans-serif;
   color: #111111;

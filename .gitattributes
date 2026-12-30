@@ -10,5 +10,7 @@
 /src/retryWorker.js whitespace=cr-at-eol
 /src/submissionQueue.js whitespace=cr-at-eol
 /src/csvStorage.js whitespace=cr-at-eol
+/src/auth/database.js whitespace=cr-at-eol
+/src/server.js whitespace=cr-at-eol
 /src/mqttClient.js whitespace=cr-at-eol
 /src/validation.js whitespace=cr-at-eol

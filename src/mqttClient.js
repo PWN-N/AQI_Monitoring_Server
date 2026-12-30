@@ -9,6 +9,7 @@ const {
 
 const { saveReading } = require("./csvStorage");
 const { enqueueReading } = require("./submissionQueue");
+const { ingestDeviceStatus } = require("./devices/deviceStatusService");
 
 const {
     initializeDeduplication,
@@ -36,6 +37,8 @@ const RECONNECT_PERIOD = Number(
 const CONNECT_TIMEOUT = Number(
     process.env.MQTT_CONNECT_TIMEOUT || 30000
 );
+
+let sharedClient = null;
 
 function createReadingFingerprint(reading) {
     const uniqueData = [
@@ -207,6 +210,15 @@ function processIncomingReading(topic, message) {
     try {
         storageResult = saveReading(reading);
 
+        if (storageResult.duplicate) {
+            console.log("[MQTT] Duplicate device timestamp ignored:", {
+                siteId: topicSiteId,
+                deviceId: reading.device_id,
+                timestamp: reading.timestamp
+            });
+            return;
+        }
+
         console.log("[MQTT] Reading saved:", {
             siteId: topicSiteId,
             deviceId: reading.device_id,
@@ -262,6 +274,34 @@ function processIncomingReading(topic, message) {
     }
 }
 
+function processIncomingDeviceStatus(topic, message) {
+    const parts = topic.split("/");
+    if (parts.length !== 5 || parts[0] !== "airquality" || !parts[1] ||
+        parts[2] !== "devices" || !parts[3] || parts[4] !== "status") {
+        console.warn("[MQTT] Rejected unexpected status topic:", topic);
+        return;
+    }
+    let payload;
+    try {
+        payload = JSON.parse(message.toString());
+        if (payload.site_id !== parts[1] || payload.device_id !== parts[3]) {
+            throw new Error("Status topic and payload identity do not match.");
+        }
+        ingestDeviceStatus(payload);
+    } catch (error) {
+        console.warn("[MQTT] Invalid device status:", error.message);
+    }
+}
+
+function publishMqtt(topic, payload, options = { qos: 1, retain: true }) {
+    if (!sharedClient || !sharedClient.connected) {
+        return Promise.reject(new Error("MQTT client is not connected; message remains pending."));
+    }
+    return new Promise((resolve, reject) => {
+        sharedClient.publish(topic, payload, options, error => error ? reject(error) : resolve());
+    });
+}
+
 function startMqttClient() {
     if (!MQTT_URL || !MQTT_USERNAME || !MQTT_PASSWORD) {
         throw new Error(
@@ -307,6 +347,7 @@ function startMqttClient() {
     console.log("Connecting to EMQX Cloud...");
 
     const client = mqtt.connect(MQTT_URL, options);
+    sharedClient = client;
 
     client.on("connect", (connack) => {
         console.log(
@@ -319,7 +360,7 @@ function startMqttClient() {
         );
 
         client.subscribe(
-            MQTT_TOPIC,
+            [MQTT_TOPIC, "airquality/+/devices/+/status"],
             { qos: MQTT_QOS },
             (error, granted) => {
                 if (error) {
@@ -333,10 +374,18 @@ function startMqttClient() {
                 console.log("[MQTT SUBSCRIBE SUCCESS]", granted);
             }
         );
+        Promise.resolve().then(() => require("./calibration/calibrationPublisher").retryPendingCalibrationPublishes())
+            .catch(error => console.error("[MQTT] Calibration outbox retry failed:", error.message));
+        Promise.resolve().then(() => require("./ota/otaService").retryQueuedOtaDeployments())
+            .catch(error => console.error("[MQTT] OTA outbox retry failed:", error.message));
     });
 
     client.on("message", (topic, message) => {
-        processIncomingReading(topic, message);
+        if (topic.endsWith("/status")) {
+            processIncomingDeviceStatus(topic, message);
+        } else {
+            processIncomingReading(topic, message);
+        }
     });
 
     client.on("error", (error) => {
@@ -410,5 +459,7 @@ module.exports = {
     startMqttClient,
     createReadingFingerprint,
     extractSiteIdFromTopic,
-    processIncomingReading
+    processIncomingReading,
+    processIncomingDeviceStatus,
+    publishMqtt
 };

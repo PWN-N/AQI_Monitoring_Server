@@ -4,6 +4,7 @@ const path = require("path");
 
 const { stringify } = require("csv-stringify/sync");
 const { parse } = require("csv-parse/sync");
+const db = require("./auth/database");
 
 const DATA_DIR = process.env.AQI_READINGS_DIR || path.join(__dirname, "../data/readings");
 const SITES_DIR = path.join(DATA_DIR, "sites");
@@ -26,9 +27,12 @@ const CSV_COLUMNS = [
     "received_at",
     "SITE",
     "LONGITUDE",
-    "LATITUDE"
+    "LATITUDE",
+    "pm25_raw",
+    "pm10_raw",
+    "calibration_version"
 ];
-const INTERMEDIATE_CSV_COLUMNS = [
+const LEGACY_INTERMEDIATE_CSV_COLUMNS = [
     ...CSV_COLUMNS.slice(0, 8),
     "SITE",
     "LONGITUDE",
@@ -123,6 +127,9 @@ function normalizeReading(record) {
         pm10: record.pm10 === "" || record.pm10 == null ? null : Number(record.pm10),
         temperature: record.temperature === "" || record.temperature == null ? null : Number(record.temperature),
         humidity: record.humidity === "" || record.humidity == null ? null : Number(record.humidity),
+        pm25_raw: record.pm25_raw === "" || record.pm25_raw == null ? null : Number(record.pm25_raw),
+        pm10_raw: record.pm10_raw === "" || record.pm10_raw == null ? null : Number(record.pm10_raw),
+        calibration_version: record.calibration_version === "" || record.calibration_version == null ? null : Number(record.calibration_version),
         SITE: record.SITE || null,
         LONGITUDE: record.LONGITUDE === "" || record.LONGITUDE == null ? null : Number(record.LONGITUDE),
         LATITUDE: record.LATITUDE === "" || record.LATITUDE == null ? null : Number(record.LATITUDE),
@@ -166,8 +173,8 @@ function parseCsvContent(content) {
         // received_at despite retaining the old nine-column header.
         const hasOldHeader = header.length === 9 &&
             header.every((column, index) => column === CSV_COLUMNS[index]);
-        const hasIntermediateHeader = header.length === INTERMEDIATE_CSV_COLUMNS.length &&
-            header.every((column, index) => column === INTERMEDIATE_CSV_COLUMNS[index]);
+        const hasIntermediateHeader = header.length === LEGACY_INTERMEDIATE_CSV_COLUMNS.length &&
+            header.every((column, index) => column === LEGACY_INTERMEDIATE_CSV_COLUMNS[index]);
         const hasIntermediateRow = hasOldHeader && row.length > 9 &&
             !isTimestamp(row[8]);
 
@@ -414,6 +421,21 @@ function saveReading(reading) {
         throw new Error("A valid device_id is required.");
     }
 
+    const receivedAt = new Date().toISOString();
+    const stored = db.prepare(`
+        INSERT OR IGNORE INTO sensor_readings (
+            site_id, device_id, timestamp, aqi, pm25, pm10,
+            pm25_raw, pm10_raw, calibration_version, temperature, humidity,
+            SITE, LONGITUDE, LATITUDE, received_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+        siteId, reading.device_id, reading.timestamp, reading.aqi ?? null,
+        reading.pm25, reading.pm10, reading.pm25_raw ?? null,
+        reading.pm10_raw ?? null, reading.calibration_version ?? null,
+        reading.temperature ?? null, reading.humidity ?? null,
+        reading.SITE ?? null, reading.LONGITUDE ?? null, reading.LATITUDE ?? null,
+        receivedAt
+    );
     const date = getReadingDate(reading.timestamp);
     const filePath = initializeSiteDailyCsv(date, siteId);
 
@@ -426,11 +448,22 @@ function saveReading(reading) {
         reading.pm10,
         reading.temperature ?? "",
         reading.humidity ?? "",
-        new Date().toISOString(),
+        receivedAt,
         reading.SITE ?? "",
         reading.LONGITUDE ?? "",
-        reading.LATITUDE ?? ""
+        reading.LATITUDE ?? "",
+        reading.pm25_raw ?? "",
+        reading.pm10_raw ?? "",
+        reading.calibration_version ?? ""
     ];
+
+    if (stored.changes === 0) {
+        const csvHasReading = readCsvFile(filePath).some(record =>
+            record.device_id === reading.device_id && record.timestamp === reading.timestamp
+        );
+        if (!csvHasReading) fs.appendFileSync(filePath, stringify([row]), "utf8");
+        return { success: true, duplicate: true, file: filePath, date, site_id: siteId };
+    }
 
     fs.appendFileSync(
         filePath,

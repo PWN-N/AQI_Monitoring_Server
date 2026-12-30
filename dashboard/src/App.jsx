@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Login from "./Login";
 import UserManagement from "./userManagement";
 import SiteManagement from "./siteManagement";
+import DeviceOperations from "./deviceOperations";
 import CustomSelect from "./CustomSelect";
 import "./App.css";
 
@@ -584,6 +585,15 @@ function Dashboard({ user, onLogout }) {
 
           <button
             type="button"
+            className={`nav-link ${activePage === "devices" ? "active" : ""}`}
+            onClick={() => setActivePage("devices")}
+          >
+            <Icon name="activity" />
+            <span>Device operations</span>
+          </button>
+
+          <button
+            type="button"
             className={`nav-link ${
               activePage === "cidco" ? "active" : ""
             }`}
@@ -648,6 +658,8 @@ function Dashboard({ user, onLogout }) {
                   ? "Site management"
                   : activePage === "cidco"
                     ? "CIDCO submissions"
+                    : activePage === "devices"
+                      ? "Device operations"
                     : "Daily reports"}
             </span>
           </div>
@@ -745,6 +757,8 @@ function Dashboard({ user, onLogout }) {
           />
         ) : activePage === "users" && user.role === "admin" ? (
           <UserManagement currentUser={user} />
+        ) : activePage === "devices" ? (
+          <DeviceOperations user={user} siteId={viewSiteId} />
         ) : activePage === "cidco" ? (
           <div className="page-content">
             <section className="page-heading">

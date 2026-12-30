@@ -104,6 +104,19 @@ function validateSensorData(data) {
         errors.push("pm10 cannot be negative");
     }
 
+    // Firmware sends whole-number raw values and the configuration version.
+    // Keep these separate from the corrected pm25/pm10 values above.
+    for (const field of ["pm25_raw", "pm10_raw", "calibration_version"]) {
+        if (data[field] !== undefined && !Number.isSafeInteger(data[field])) {
+            errors.push(`${field} must be a whole number`);
+        }
+    }
+    for (const field of ["pm25_raw", "pm10_raw", "calibration_version"]) {
+        if (typeof data[field] === "number" && data[field] < 0) {
+            errors.push(`${field} cannot be negative`);
+        }
+    }
+
     if (data.aqi !== undefined && data.aqi !== null && (!Number.isInteger(data.aqi) || data.aqi < 0 || data.aqi > 500)) {
         errors.push("aqi must be an integer between 0 and 500");
     }

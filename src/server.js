@@ -17,6 +17,8 @@ const authRoutes = require("./auth/authRoutes");
 const userRoutes = require("./auth/userRoutes");
 const siteRoutes = require("./sites/siteRoutes");
 const deviceRoutes = require("./devices/deviceRoutes");
+const calibrationRoutes = require("./calibration/calibrationRoutes");
+const otaRoutes = require("./ota/otaRoutes");
 
 const {
     authenticateUser,
@@ -187,6 +189,8 @@ app.use("/api/auth/viewer", loginLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/sites", siteRoutes);
 app.use("/api/devices", deviceRoutes);
+app.use("/api/calibration", calibrationRoutes);
+app.use("/api/ota", otaRoutes);
 
 // ======================================
 // USER MANAGEMENT ROUTES
@@ -599,6 +603,12 @@ if (require.main === module) {
     initializeQueue();
     initializeSubmissionStatus();
     recoverInterruptedSubmissions();
+
+    const otaRefreshTimer = setInterval(() => {
+        require("./ota/otaService").refreshPublishedOtaCommands()
+            .catch(error => console.error("[OTA] Expiring command refresh failed:", error.message));
+    }, 60 * 1000);
+    otaRefreshTimer.unref();
 
     fs.mkdirSync(READINGS_DIR, { recursive: true });
     fs.mkdirSync(LOGS_DIR, { recursive: true });
