@@ -1,6 +1,7 @@
 const express = require("express");
 const { authenticateUser, authorizeRoles } = require("../auth/authMiddleware");
 const { requireScopedAccess } = require("../auth/accessControl");
+const db = require("../auth/database");
 const { calculateCalibration, listCalibrations, getCalibration, approveCalibration, rejectCalibration } = require("./calibrationService");
 const { publishApprovedCalibration } = require("./calibrationPublisher");
 
@@ -14,6 +15,14 @@ router.post("/calculate", requireScopedAccess({ allowViewer: false }), (req, res
         }
         if (req.user.role === "operator" && !req.access.deviceIds.includes(req.body.target_device_id)) {
             return res.status(403).json({ success: false, message: "Target device is outside your access scope." });
+        }
+        if (req.user.role !== "admin") {
+            const reference = db.prepare(`SELECT s.site_id FROM devices d JOIN sites s ON s.id=d.site_id
+                WHERE d.device_id=? AND d.is_active=1 AND s.is_active=1 AND s.is_deleted=0`)
+                .get(req.body.reference_device_id);
+            if (!reference || !req.access.siteIds.includes(reference.site_id)) {
+                return res.status(403).json({ success: false, message: "Reference device is outside your access scope." });
+            }
         }
         return res.status(201).json({ success: true, calibration: calculateCalibration(req.body, req.user.id) });
     } catch (error) {

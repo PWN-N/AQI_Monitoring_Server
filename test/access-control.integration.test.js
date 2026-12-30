@@ -266,6 +266,11 @@ test("HTTP routes enforce admin, assigned operator, unassigned operator, and ina
     assert.equal(assignment.status, 200);
     const assignmentB = await request(`/api/users/${userIds.operatorB}/device-assignment`, "admin", { method: "POST", body: { device_id: 102 } });
     assert.equal(assignmentB.status, 200);
+    const crossSiteCalibration = await request("/api/calibration/calculate", userIds.operatorA, { method: "POST", body: {
+        target_site_id: "SITE_A", target_device_id: "DEVICE_A", reference_device_id: "DEVICE_B",
+        start_time: "2026-12-25T00:00:00.000Z", end_time: "2026-12-26T00:00:00.000Z", settling_minutes: 0
+    } });
+    assert.equal(crossSiteCalibration.status, 403);
 
     const firmware = db.prepare(`INSERT INTO firmware(version,object_key,sha256,file_size,uploaded_at,uploader_id,url_expiry_seconds)
         VALUES('1.0-audit','firmware/1.0-audit/audit.bin',?,1,?, ?,604800)`)
@@ -292,9 +297,12 @@ test("HTTP routes enforce admin, assigned operator, unassigned operator, and ina
     assert.equal((await request(`/api/reports/dates?site_id=SITE_B`, userIds.operatorA)).status, 403);
     assert.equal((await request(`/api/readings/export?date=${REPORT_DATE}&site_id=SITE_B`, userIds.operatorA)).status, 403);
     assert.equal((await request(`/api/readings/export?date=${REPORT_DATE}`, userIds.operatorA)).status, 200);
-    assert.equal((await request(`/api/reports/dates`, userIds.operatorB)).status, 403);
-    assert.equal((await request(`/api/readings/daily?date=${REPORT_DATE}`, userIds.operatorB)).status, 403);
-    assert.equal((await request(`/api/readings/export?date=${REPORT_DATE}`, userIds.operatorB)).status, 403);
+    const operatorBDates = await responseJson(await request(`/api/reports/dates`, userIds.operatorB));
+    assert.deepEqual(operatorBDates.dates, [REPORT_DATE]);
+    const operatorBReadings = await responseJson(await request(`/api/readings/daily?date=${REPORT_DATE}`, userIds.operatorB));
+    assert.equal(operatorBReadings.totalReadings, 1);
+    assert.equal(operatorBReadings.readings[0].device_id, "DEVICE_B");
+    assert.equal((await request(`/api/readings/export?date=${REPORT_DATE}`, userIds.operatorB)).status, 200);
     assert.equal((await request("/api/queue/stats", userIds.operatorA)).status, 403);
     assert.equal((await request("/api/queue/stats", "admin")).status, 200);
     assert.equal((await request(`/api/users/${userIds.operatorB}/device-assignment`, userIds.operatorA)).status, 403);
