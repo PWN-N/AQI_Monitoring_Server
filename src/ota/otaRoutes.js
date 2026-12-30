@@ -50,9 +50,12 @@ router.get("/deployments", requireScopedAccess(), (req, res) => {
     return res.json({ success: true, deployments });
 });
 router.get("/deployments/:id", requireScopedAccess(), (req, res) => {
-    const deployment = getDeployment(Number(req.params.id));
+    let deployment = getDeployment(Number(req.params.id));
     if (!deployment) return res.status(404).json({ success: false, message: "Deployment not found." });
-    if (req.user.role !== "admin" && !deployment.devices.some(device => req.access.siteIds.includes(device.site_id))) return res.status(404).json({ success: false, message: "Deployment not found." });
+    if (req.user.role !== "admin") {
+        deployment = { ...deployment, devices: deployment.devices.filter(device => req.access.siteIds.includes(device.site_id)) };
+        if (deployment.devices.length === 0) return res.status(404).json({ success: false, message: "Deployment not found." });
+    }
     return res.json({ success: true, deployment });
 });
 

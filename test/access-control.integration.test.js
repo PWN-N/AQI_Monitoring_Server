@@ -264,6 +264,21 @@ test("HTTP routes enforce admin, assigned operator, unassigned operator, and ina
 
     const assignment = await request(`/api/users/${userIds.operatorA}/device-assignment`, "admin", { method: "POST", body: { device_id: 101 } });
     assert.equal(assignment.status, 200);
+    const assignmentB = await request(`/api/users/${userIds.operatorB}/device-assignment`, "admin", { method: "POST", body: { device_id: 102 } });
+    assert.equal(assignmentB.status, 200);
+
+    const firmware = db.prepare(`INSERT INTO firmware(version,object_key,sha256,file_size,uploaded_at,uploader_id,url_expiry_seconds)
+        VALUES('1.0-audit','firmware/1.0-audit/audit.bin',?,1,?, ?,604800)`)
+        .run("a".repeat(64), new Date().toISOString(), userIds.admin);
+    const { createDeployment } = require("../src/ota/otaService");
+    const crossSiteDeploymentId = createDeployment({ firmwareId: Number(firmware.lastInsertRowid), scope: "global", userId: userIds.admin,
+        targets: [{ device_id: "DEVICE_A", site_id: "SITE_A" }, { device_id: "DEVICE_B", site_id: "SITE_B" }] });
+    const scopedDeploymentA = await responseJson(await request(`/api/ota/deployments/${crossSiteDeploymentId}`, userIds.operatorA));
+    assert.deepEqual(scopedDeploymentA.deployment.devices.map(item => item.device_id), ["DEVICE_A"]);
+    const scopedDeploymentB = await responseJson(await request(`/api/ota/deployments/${crossSiteDeploymentId}`, userIds.operatorB));
+    assert.deepEqual(scopedDeploymentB.deployment.devices.map(item => item.device_id), ["DEVICE_B"]);
+    const adminDeployment = await responseJson(await request(`/api/ota/deployments/${crossSiteDeploymentId}`, "admin"));
+    assert.equal(adminDeployment.deployment.devices.length, 2);
 
     assert.equal((await request(`/api/reports/dates?site_id=SITE_A`, "admin")).status, 200);
     assert.equal((await request(`/api/reports/dates?site_id=SITE_B`, "admin")).status, 200);

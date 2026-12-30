@@ -34,6 +34,9 @@ function ingestDeviceStatus(payload) {
     `).get(status.device_id, status.site_id);
     if (!device) throw new Error("Status device is unregistered, inactive or assigned to another site.");
 
+    const previous = db.prepare("SELECT status_timestamp FROM device_status WHERE device_id=?").get(status.device_id);
+    const statusIsCurrent = !previous || Date.parse(status.timestamp) >= Date.parse(previous.status_timestamp);
+
     const persisted = db.prepare(`
         INSERT INTO device_status (
             device_id, site_id, firmware_version, calibration_version,
@@ -41,17 +44,16 @@ function ingestDeviceStatus(payload) {
             sensor_health, sd_card_health, status_timestamp, received_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(device_id) DO UPDATE SET
-            site_id = excluded.site_id,
-            firmware_version = excluded.firmware_version,
-            calibration_version = excluded.calibration_version,
-            calibration_requested_version = excluded.calibration_requested_version,
-            calibration_result = excluded.calibration_result,
-            ota_result = excluded.ota_result,
-            sensor_health = excluded.sensor_health,
-            sd_card_health = excluded.sd_card_health,
-            status_timestamp = excluded.status_timestamp,
+            site_id = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.site_id ELSE device_status.site_id END,
+            firmware_version = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.firmware_version ELSE device_status.firmware_version END,
+            calibration_version = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.calibration_version ELSE device_status.calibration_version END,
+            calibration_requested_version = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.calibration_requested_version ELSE device_status.calibration_requested_version END,
+            calibration_result = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.calibration_result ELSE device_status.calibration_result END,
+            ota_result = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.ota_result ELSE device_status.ota_result END,
+            sensor_health = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.sensor_health ELSE device_status.sensor_health END,
+            sd_card_health = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.sd_card_health ELSE device_status.sd_card_health END,
+            status_timestamp = CASE WHEN excluded.status_timestamp >= device_status.status_timestamp THEN excluded.status_timestamp ELSE device_status.status_timestamp END,
             received_at = excluded.received_at
-        WHERE excluded.status_timestamp >= device_status.status_timestamp
     `).run(
         status.device_id, status.site_id, status.firmware_version,
         status.calibration_version, status.calibration_requested_version,
@@ -60,7 +62,7 @@ function ingestDeviceStatus(payload) {
         status.timestamp, new Date().toISOString()
     );
 
-    if (persisted.changes > 0) {
+    if (persisted.changes > 0 && statusIsCurrent) {
         require("../calibration/calibrationPublisher").handleCalibrationAcknowledgement(status);
         require("../ota/otaService").handleOtaAcknowledgement(status);
     }
