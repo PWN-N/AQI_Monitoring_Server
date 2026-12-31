@@ -638,14 +638,16 @@ function Dashboard({ user, onLogout }) {
             <span>Daily reports</span>
           </button>
 
-          <button
-            type="button"
-            className={`nav-link ${activePage === "devices" ? "active" : ""}`}
-            onClick={() => setActivePage("devices")}
-          >
-            <Icon name="activity" />
-            <span>Device operations</span>
-          </button>
+          {user.role === "admin" && (
+            <button
+              type="button"
+              className={`nav-link ${activePage === "devices" ? "active" : ""}`}
+              onClick={() => setActivePage("devices")}
+            >
+              <Icon name="activity" />
+              <span>Device operations</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -805,7 +807,7 @@ function Dashboard({ user, onLogout }) {
           />
         ) : activePage === "users" && user.role === "admin" ? (
           <UserManagement currentUser={user} />
-        ) : activePage === "devices" ? (
+        ) : activePage === "devices" && user.role === "admin" ? (
           <DeviceOperations user={user} siteId={viewSiteId} />
         ) : activePage === "cidco" ? (
           <div className="page-content">

@@ -23,6 +23,7 @@ test("frontend source exposes the requested role controls", () => {
     assert.match(appSource, /user\.site_ids/);
     assert.match(appSource, /user\.role === "viewer"/);
     assert.match(appSource, /id="viewer-site"/);
+    assert.match(appSource, /activePage === "devices" && user\.role === "admin"/);
     assert.match(appSource, /const canManageSubmissions = user\.role === "admin"/);
     assert.match(appSource, /const canExportCSV = user\.role === "admin"/);
     assert.match(appSource, /activePage === "users" && user\.role === "admin"/);
