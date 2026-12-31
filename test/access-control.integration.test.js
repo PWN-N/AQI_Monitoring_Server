@@ -384,6 +384,19 @@ test("public viewer remains deny-by-default and is limited to configured active 
     delete process.env.PUBLIC_VIEWER_SITE_IDS;
 });
 
+test("viewer login endpoint continues to issue a viewer session", async () => {
+    const response = await request("/api/auth/viewer", "admin", { method: "POST" });
+    assert.equal(response.status, 200);
+    const body = await responseJson(response);
+    assert.equal(body.user.role, "viewer");
+    assert.equal(body.user.name, "Public Viewer");
+    const cookie = response.headers.get("set-cookie");
+    assert.match(cookie || "", /aqi_token=/);
+    const token = cookie.match(/aqi_token=([^;]+)/)?.[1];
+    const current = await responseJson(await request("/api/auth/me", "admin", { token }));
+    assert.equal(current.user.role, "viewer");
+});
+
 test("admin permanently deletes a site and only its associated records", async () => {
     resetFixtureState();
     const registration = await request("/api/sites", "admin", {

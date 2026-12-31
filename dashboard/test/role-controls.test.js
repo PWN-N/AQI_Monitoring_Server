@@ -8,15 +8,23 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 test("frontend source exposes the requested role controls", () => {
     const appSource = fs.readFileSync(path.join(__dirname, "../src/App.jsx"), "utf8");
+    const loginSource = fs.readFileSync(path.join(__dirname, "../src/Login.jsx"), "utf8");
     const userSource = fs.readFileSync(path.join(__dirname, "../src/userManagement.jsx"), "utf8");
     const siteSource = fs.readFileSync(path.join(__dirname, "../src/siteManagement.jsx"), "utf8");
     const cssSource = fs.readFileSync(path.join(__dirname, "../src/App.css"), "utf8");
 
-    assert.match(userSource, /device-assignment/);
-    assert.match(userSource, /Unassigned/);
-    assert.match(userSource, /value="operator"/);
+    assert.match(loginSource, /\/api\/auth\/viewer/);
+    assert.match(loginSource, /value: "viewer"/);
+    assert.doesNotMatch(loginSource, /value: "operator"/);
+    assert.match(userSource, /<option value="viewer">Viewer<\/option>/);
+    assert.doesNotMatch(userSource, /<option value="operator">/);
+    assert.doesNotMatch(userSource, /device-assignment|Unassigned/);
     assert.match(appSource, /user\.role === "admin"/);
     assert.match(appSource, /user\.site_ids/);
+    assert.match(appSource, /user\.role === "viewer"/);
+    assert.match(appSource, /id="viewer-site"/);
+    assert.match(appSource, /const canManageSubmissions = user\.role === "admin"/);
+    assert.match(appSource, /const canExportCSV = user\.role === "admin"/);
     assert.match(appSource, /activePage === "users" && user\.role === "admin"/);
     assert.match(appSource, /canManageSubmissions &&/);
     assert.match(appSource, /canExportCSV &&/);
