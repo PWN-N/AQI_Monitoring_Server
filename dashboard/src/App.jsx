@@ -138,7 +138,7 @@ function Icon({ name, size = 18 }) {
 
 function Dashboard({ user, onLogout }) {
   const [activePage, setActivePage] = useState("reports");
-  const [viewSiteId, setViewSiteId] = useState(user.role === "admin" ? "ALL" : user.site_id || user.site_ids?.[0] || "");
+  const [viewSiteId, setViewSiteId] = useState(user.role === "admin" ? "NONE" : user.site_id || user.site_ids?.[0] || "");
   const siteContextRef = useRef(viewSiteId);
   const [sites, setSites] = useState([]);
   const [sitesLoading, setSitesLoading] = useState(user.role === "admin");
@@ -175,11 +175,9 @@ function Dashboard({ user, onLogout }) {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
-  const canManageSubmissions =
-    user.role === "admin" || user.role === "operator";
+  const canManageSubmissions = user.role === "admin";
 
-  const canExportCSV =
-    user.role === "admin" || user.role === "operator";
+  const canExportCSV = user.role === "admin";
 
   const selectedSite = sites.find((site) => site.site_id === viewSiteId);
   const activeSites = sites.filter((site) => site.is_active && !site.is_deleted);
@@ -192,6 +190,12 @@ function Dashboard({ user, onLogout }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Could not retrieve sites.");
       setSites(data.sites || []);
+      if (user.role === "admin" && siteContextRef.current === "NONE") {
+        const firstSite = (data.sites || []).find((site) => site.is_active && !site.is_deleted);
+        const nextSiteId = firstSite?.site_id || "NONE";
+        siteContextRef.current = nextSiteId;
+        setViewSiteId(nextSiteId);
+      }
       return data.sites || [];
     } catch (err) {
       setSitesError(err.message);
@@ -199,7 +203,7 @@ function Dashboard({ user, onLogout }) {
     } finally {
       setSitesLoading(false);
     }
-  }, []);
+  }, [user.role]);
 
   const switchSite = useCallback((siteId) => {
     if (siteId === viewSiteId) return;
@@ -251,7 +255,7 @@ function Dashboard({ user, onLogout }) {
       return;
     }
     try {
-      const siteQuery = requestedSite && requestedSite !== "ALL" ? `?site_id=${encodeURIComponent(requestedSite)}` : "";
+      const siteQuery = requestedSite && requestedSite !== "NONE" ? `?site_id=${encodeURIComponent(requestedSite)}` : "";
       const response = await fetch(`/api/reports/dates${siteQuery}`, {
         credentials: "same-origin",
       });
@@ -304,7 +308,7 @@ function Dashboard({ user, onLogout }) {
       if (!silent) setError("");
 
       const response = await fetch(
-        `/api/readings/daily?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "ALL" && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`,
+        `/api/readings/daily?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`,
         { credentials: "same-origin" }
       );
 
@@ -348,10 +352,10 @@ function Dashboard({ user, onLogout }) {
       setSubmissionError("");
 
       const [statsResponse, statusResponse] = await Promise.all([
-        fetch(`/api/cidco/stats?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "ALL" && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`, {
+        fetch(`/api/cidco/stats?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`, {
           credentials: "same-origin",
         }),
-        fetch(`/api/cidco/status?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "ALL" && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`, {
+        fetch(`/api/cidco/status?date=${encodeURIComponent(date)}${requestedSite && requestedSite !== "NONE" ? `&site_id=${encodeURIComponent(requestedSite)}` : ""}`, {
           credentials: "same-origin",
         }),
       ]);
@@ -398,7 +402,7 @@ function Dashboard({ user, onLogout }) {
 
     const targetLabel = user.role === "admin" && selectedSite
       ? `${selectedSite.name} (${selectedSite.site_id})`
-      : viewSiteId === "ALL" ? "all sites" : user.site_name || "your assigned site";
+      : user.site_name || "your assigned site";
     const confirmed = window.confirm(
       `Submit all eligible readings for ${formatDate(selectedDate)} from ${targetLabel} to CIDCO?`
     );
@@ -418,7 +422,7 @@ function Dashboard({ user, onLogout }) {
         },
         body: JSON.stringify({
           date: selectedDate,
-          ...(user.role === "admin" && viewSiteId !== "ALL" && viewSiteId !== "NONE" ? { site_id: viewSiteId } : {}),
+          ...(viewSiteId !== "NONE" ? { site_id: viewSiteId } : {}),
         }),
       });
 
@@ -555,7 +559,7 @@ function Dashboard({ user, onLogout }) {
     if (!selectedDate || !canExportCSV) return;
 
     window.location.href =
-      `/api/readings/export?date=${encodeURIComponent(selectedDate)}${viewSiteId !== "ALL" && viewSiteId !== "NONE" ? `&site_id=${encodeURIComponent(viewSiteId)}` : ""}`;
+      `/api/readings/export?date=${encodeURIComponent(selectedDate)}${viewSiteId !== "NONE" ? `&site_id=${encodeURIComponent(viewSiteId)}` : ""}`;
   }
 
   function formatDate(date) {
@@ -685,7 +689,7 @@ function Dashboard({ user, onLogout }) {
 
             <div>
               <strong>{user.role === "admin" ? (selectedSite?.name || (viewSiteId === "NONE" ? "No active sites" : "All monitoring sites")) : user.site_name || "Monitoring site"}</strong>
-              <span>{user.role === "admin" ? (selectedSite?.site_id || (viewSiteId === "ALL" ? "Global overview" : "No active site selected")) : user.site_id || "No site assigned"}</span>
+              <span>{user.role === "admin" ? (selectedSite?.site_id || "No active site selected") : user.site_id || "No site assigned"}</span>
             </div>
           </div>
 
@@ -720,7 +724,6 @@ function Dashboard({ user, onLogout }) {
               <div className="site-switcher">
                 <label htmlFor="admin-site-switcher">VIEWING SITE</label>
                 <select id="admin-site-switcher" value={viewSiteId} onChange={(event) => switchSite(event.target.value)} disabled={sitesLoading}>
-                  <option value="ALL">All Sites · Global overview</option>
                   {activeSites.map((site) => <option key={site.id} value={site.site_id}>{site.name} · {site.site_id}</option>)}
                   {viewSiteId === "NONE" && <option value="NONE">No active sites</option>}
                 </select>
@@ -761,20 +764,18 @@ function Dashboard({ user, onLogout }) {
                 </span>
 
                 <span className="profile-name">
-                  {user.name || "Public Viewer"}
+                  {user.name || "User"}
                 </span>
               </button>
 
               {profileOpen && (
                 <div className="popover profile-popover">
-                  <strong>{user.name || "Public Viewer"}</strong>
+                  <strong>{user.name || "User"}</strong>
 
                   {user.email && <p>{user.email}</p>}
 
                   <p className="user-role">
-                    {user.role === "viewer"
-                      ? "PUBLIC VIEWER"
-                      : user.role?.toUpperCase()}
+                    {user.role?.toUpperCase()}
                   </p>
 
                   <button
@@ -783,11 +784,7 @@ function Dashboard({ user, onLogout }) {
                     disabled={logoutLoading}
                   >
                     <Icon name="logout" size={15} />
-                    {logoutLoading
-                      ? "Signing out..."
-                      : user.role === "viewer"
-                        ? "Exit viewer session"
-                        : "Sign out"}
+                    {logoutLoading ? "Signing out..." : "Sign out"}
                   </button>
                 </div>
               )}
@@ -848,18 +845,10 @@ function Dashboard({ user, onLogout }) {
               </div>
 
               <div className="selected-site-banner" role="status">
-                {viewSiteId === "ALL" ? "Global overview · all sites" : selectedSite ? `${selectedSite.name} · ${selectedSite.site_id}` : user.site_name || user.site_id || "Selected site"}
+                {selectedSite ? `${selectedSite.name} · ${selectedSite.site_id}` : viewSiteId === "NONE" ? "No active site is available" : user.site_name || user.site_id || "Selected site"}
               </div>
 
               <div className="table-toolbar">
-                {user.role === "viewer" && user.site_ids?.length > 1 && (
-                  <div className="date-control">
-                    <label htmlFor="viewer-site">SITE</label>
-                    <select id="viewer-site" value={viewSiteId} onChange={(event) => switchSite(event.target.value)}>
-                      {user.site_ids.map((siteId) => <option key={siteId} value={siteId}>{siteId}</option>)}
-                    </select>
-                  </div>
-                )}
                 <div className="date-control">
                   <label htmlFor="cidco-report-date">REPORT DATE</label>
 
@@ -1099,7 +1088,7 @@ function Dashboard({ user, onLogout }) {
               </div>
 
               <div className="selected-site-banner" role="status">
-                {viewSiteId === "ALL" ? "Global overview · all sites" : selectedSite ? `${selectedSite.name} · ${selectedSite.site_id}` : viewSiteId === "NONE" ? "No active site is available" : user.site_name || user.site_id || "Selected site"}
+                {selectedSite ? `${selectedSite.name} · ${selectedSite.site_id}` : viewSiteId === "NONE" ? "No active site is available" : user.site_name || user.site_id || "Selected site"}
               </div>
 
               <div className="table-toolbar">
