@@ -285,8 +285,8 @@ function DeviceOperations({ user, siteId }) {
 
       <section className="ops-summary-grid" aria-label="Device summary">
         <Metric label="Total Devices" value={loading ? "—" : deviceCounts.total} detail="Registered in this view" />
-        <Metric label="Online Devices" value={loading ? "—" : deviceCounts.online} detail="Status received within 30 minutes" tone="good" />
-        <Metric label="Offline Devices" value={loading ? "—" : deviceCounts.offline} detail="No recent status received" tone="bad" />
+        <Metric label="Online Devices" value={loading ? "—" : deviceCounts.online} detail="Communication within 30 minutes" tone="good" />
+        <Metric label="Offline Devices" value={loading ? "—" : deviceCounts.offline} detail="No recent communication" tone="bad" />
         <Metric label="Pending Updates" value={loading ? "—" : pendingUpdates} detail="Queued or awaiting device acknowledgement" tone="warning" />
       </section>
 
@@ -295,7 +295,7 @@ function DeviceOperations({ user, siteId }) {
           id="ops-devices-title"
           eyebrow="FLEET STATUS"
           title="Device Monitoring"
-          description="Monitor connectivity, firmware versions, and calibration status. Offline means no status message was received for 30 minutes."
+          description="Monitor connectivity, firmware versions, and calibration status. A sensor reading or device status received within 30 minutes counts as active communication."
           trailing={<span className="ops-record-count">{filteredStatuses.length} device{filteredStatuses.length === 1 ? "" : "s"}</span>}
         />
         <div className="ops-toolbar">
@@ -324,7 +324,7 @@ function DeviceOperations({ user, siteId }) {
           <>
             <div className="ops-table-wrap">
               <table className="ops-table ops-device-table">
-                <thead><tr><th>Device ID</th><th>Site</th><th>Connection</th><th>Last Seen</th><th>Firmware Version</th><th>Calibration Version</th></tr></thead>
+                <thead><tr><th>Device ID</th><th>Site</th><th>Connection</th><th>Last Communication</th><th>Firmware Version</th><th>Calibration Version</th></tr></thead>
                 <tbody>{filteredStatuses.map((item) => (
                   <tr key={item.device_id}>
                     <td>
@@ -334,6 +334,8 @@ function DeviceOperations({ user, siteId }) {
                         <dl>
                           <dt>Sensor</dt><dd>{JSON.stringify(item.sensor_health ?? "—")}</dd>
                           <dt>SD card</dt><dd>{JSON.stringify(item.sd_card_health ?? "—")}</dd>
+                          <dt>Last sensor reading</dt><dd>{formatDate(item.last_reading_at)}</dd>
+                          <dt>Last device status</dt><dd>{formatDate(item.last_status_at)}</dd>
                           <dt>Calibration result</dt><dd>{JSON.stringify(item.calibration_result ?? "—")}</dd>
                           <dt>OTA result</dt><dd>{JSON.stringify(item.ota_result ?? "—")}</dd>
                         </dl>
@@ -341,7 +343,7 @@ function DeviceOperations({ user, siteId }) {
                     </td>
                     <td>{item.site_id}</td>
                     <td><Badge tone={item.online ? "good" : "bad"}>{item.online ? "Online" : "Offline"}</Badge></td>
-                    <td>{formatDate(item.received_at)}</td>
+                    <td>{formatDate(item.last_communication_at ?? item.received_at)}</td>
                     <td>{item.firmware_version || "—"}</td>
                     <td>{item.calibration_version ?? "—"}</td>
                   </tr>
@@ -352,7 +354,7 @@ function DeviceOperations({ user, siteId }) {
               {filteredStatuses.map((item) => (
                 <article className="ops-device-card" key={item.device_id}>
                   <div className="ops-device-card-heading"><div><span className="ops-card-label">Device ID</span><strong title={item.device_id}>{item.device_id}</strong></div><Badge tone={item.online ? "good" : "bad"}>{item.online ? "Online" : "Offline"}</Badge></div>
-                  <dl><dt>Site</dt><dd>{item.site_id}</dd><dt>Last seen</dt><dd>{formatDate(item.received_at)}</dd><dt>Firmware</dt><dd>{item.firmware_version || "—"}</dd><dt>Calibration</dt><dd>{item.calibration_version ?? "—"}</dd><dt>Sensor health</dt><dd>{JSON.stringify(item.sensor_health ?? "—")}</dd><dt>SD card</dt><dd>{JSON.stringify(item.sd_card_health ?? "—")}</dd><dt>Calibration result</dt><dd>{JSON.stringify(item.calibration_result ?? "—")}</dd><dt>OTA result</dt><dd>{JSON.stringify(item.ota_result ?? "—")}</dd></dl>
+                  <dl><dt>Site</dt><dd>{item.site_id}</dd><dt>Last communication</dt><dd>{formatDate(item.last_communication_at ?? item.received_at)}</dd><dt>Last sensor reading</dt><dd>{formatDate(item.last_reading_at)}</dd><dt>Last device status</dt><dd>{formatDate(item.last_status_at)}</dd><dt>Firmware</dt><dd>{item.firmware_version || "—"}</dd><dt>Calibration</dt><dd>{item.calibration_version ?? "—"}</dd><dt>Sensor health</dt><dd>{JSON.stringify(item.sensor_health ?? "—")}</dd><dt>SD card</dt><dd>{JSON.stringify(item.sd_card_health ?? "—")}</dd><dt>Calibration result</dt><dd>{JSON.stringify(item.calibration_result ?? "—")}</dd><dt>OTA result</dt><dd>{JSON.stringify(item.ota_result ?? "—")}</dd></dl>
                 </article>
               ))}
             </div>

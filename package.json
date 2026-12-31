@@ -8,7 +8,7 @@
     "dev": "nodemon src/server.js",
     "test": "npm run test:backend && npm --prefix dashboard run test:source",
     "test:backend": "node --test test/access-control.integration.test.js test/csv-schema.test.js test/multiple-devices-migration.test.js test/site-archive-migration.test.js test/remote-operations.test.js",
-    "migrate": "node scripts/migrations/005_reading_history.js && node scripts/migrations/006_device_status.js && node scripts/migrations/007_calibration_ota.js"
+    "migrate": "node scripts/migrations/005_reading_history.js && node scripts/migrations/006_device_status.js && node scripts/migrations/007_calibration_ota.js && node scripts/migrations/008_device_communication.js"
   },
   "keywords": [],
   "author": "",

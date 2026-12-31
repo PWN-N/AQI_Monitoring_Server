@@ -1,5 +1,6 @@
 const db = require("../auth/database");
 const { normalizeDeviceStatus } = require("./deviceStatusAdapter");
+const { ensureCommunicationColumns, markDeviceStatusReceived } = require("./deviceCommunicationService");
 
 db.exec(`
     CREATE TABLE IF NOT EXISTS device_status (
@@ -37,6 +38,7 @@ function ingestDeviceStatus(payload) {
     const previous = db.prepare("SELECT status_timestamp FROM device_status WHERE device_id=?").get(status.device_id);
     const statusIsCurrent = !previous || Date.parse(status.timestamp) >= Date.parse(previous.status_timestamp);
 
+    const receivedAt = new Date().toISOString();
     const persisted = db.prepare(`
         INSERT INTO device_status (
             device_id, site_id, firmware_version, calibration_version,
@@ -59,8 +61,10 @@ function ingestDeviceStatus(payload) {
         status.calibration_version, status.calibration_requested_version,
         jsonField(status.calibration_result), jsonField(status.ota_result),
         jsonField(status.sensor_health), jsonField(status.sd_card_health),
-        status.timestamp, new Date().toISOString()
+        status.timestamp, receivedAt
     );
+
+    markDeviceStatusReceived(status.device_id, status.site_id, receivedAt);
 
     if (persisted.changes > 0 && statusIsCurrent) {
         require("../calibration/calibrationPublisher").handleCalibrationAcknowledgement(status);
@@ -74,11 +78,29 @@ function decode(value) {
     try { return JSON.parse(value); } catch { return value; }
 }
 
+function latestTimestamp(values) {
+    return values
+        .filter(value => typeof value === "string" && Number.isFinite(Date.parse(value)))
+        .sort((left, right) => Date.parse(right) - Date.parse(left))[0] || null;
+}
+
 function present(row) {
     if (!row) return null;
-    const online = Date.now() - Date.parse(row.received_at) < OFFLINE_AFTER_MS;
+    const statusReceivedAt = row.status_received_at ?? row.received_at ?? null;
+    const lastStatusAt = row.last_status_at || statusReceivedAt;
+    const lastCommunicationAt = latestTimestamp([
+        row.last_communication_at,
+        row.last_seen_at,
+        row.last_reading_at,
+        lastStatusAt
+    ]);
+    const lastCommunicationMs = lastCommunicationAt ? Date.parse(lastCommunicationAt) : NaN;
+    const online = Number.isFinite(lastCommunicationMs) && Date.now() - lastCommunicationMs < OFFLINE_AFTER_MS;
     return {
         ...row,
+        last_status_at: lastStatusAt,
+        last_communication_at: lastCommunicationAt,
+        received_at: lastCommunicationAt,
         online,
         calibration_result: decode(row.calibration_result),
         ota_result: decode(row.ota_result),
@@ -88,24 +110,29 @@ function present(row) {
 }
 
 function getDeviceStatus(deviceId) {
-    const row = db.prepare(`SELECT d.device_id,s.site_id,st.firmware_version,st.calibration_version,
+    ensureCommunicationColumns();
+    const row = db.prepare(`SELECT d.device_id,s.site_id,d.last_reading_at,d.last_status_at,
+        d.last_communication_at,d.last_seen_at,st.firmware_version,st.calibration_version,
         st.calibration_requested_version,st.calibration_result,st.ota_result,st.sensor_health,
-        st.sd_card_health,st.status_timestamp,st.received_at
+        st.sd_card_health,st.status_timestamp,st.received_at AS status_received_at
         FROM devices d JOIN sites s ON s.id=d.site_id LEFT JOIN device_status st ON st.device_id=d.device_id
         WHERE d.device_id=? AND d.is_active=1 AND s.is_active=1 AND s.is_deleted=0`).get(deviceId);
     return present(row);
 }
 
 function listDeviceStatuses(siteId = null) {
+    ensureCommunicationColumns();
     const rows = siteId
-        ? db.prepare(`SELECT d.device_id, s.site_id, st.firmware_version, st.calibration_version,
+        ? db.prepare(`SELECT d.device_id,s.site_id,d.last_reading_at,d.last_status_at,
+            d.last_communication_at,d.last_seen_at,st.firmware_version,st.calibration_version,
             st.calibration_requested_version, st.calibration_result, st.ota_result,
-            st.sensor_health, st.sd_card_health, st.status_timestamp, st.received_at
+            st.sensor_health,st.sd_card_health,st.status_timestamp,st.received_at AS status_received_at
             FROM devices d JOIN sites s ON s.id=d.site_id LEFT JOIN device_status st ON st.device_id=d.device_id
             WHERE s.site_id=? AND d.is_active=1 AND s.is_active=1 AND s.is_deleted=0 ORDER BY d.device_id`).all(siteId)
-        : db.prepare(`SELECT d.device_id, s.site_id, st.firmware_version, st.calibration_version,
+        : db.prepare(`SELECT d.device_id,s.site_id,d.last_reading_at,d.last_status_at,
+            d.last_communication_at,d.last_seen_at,st.firmware_version,st.calibration_version,
             st.calibration_requested_version, st.calibration_result, st.ota_result,
-            st.sensor_health, st.sd_card_health, st.status_timestamp, st.received_at
+            st.sensor_health,st.sd_card_health,st.status_timestamp,st.received_at AS status_received_at
             FROM devices d JOIN sites s ON s.id=d.site_id LEFT JOIN device_status st ON st.device_id=d.device_id
             WHERE d.is_active=1 AND s.is_active=1 AND s.is_deleted=0 ORDER BY s.site_id,d.device_id`).all();
     return rows.map(present);

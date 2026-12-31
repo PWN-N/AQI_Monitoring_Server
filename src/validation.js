@@ -167,14 +167,6 @@ function validateRegisteredDevice(siteId, deviceId) {
         };
     }
 
-    db.prepare(`
-        UPDATE devices
-        SET
-            last_seen_at = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-    `).run(new Date().toISOString(), device.device_db_id);
-
     return {
         valid: true,
         device

@@ -266,8 +266,15 @@ values, and timestamp semantics with the firmware team before deployment.
 `calibration_result` should identify `applied` or `rejected` for the matching
 `calibration_requested_version`. OTA acknowledgement must identify `success`,
 `failed`, or `rolled_back`; success is accepted only when
-`firmware_version` matches the rollout target. A device is online for 30
-minutes after the server receives a valid status message.
+`firmware_version` matches the rollout target. Connectivity uses the server
+receive time of the latest valid sensor reading or valid device status message,
+with a 30-minute online window. `last_reading_at`, `last_status_at`, and
+`last_communication_at` are stored separately; the compatibility
+`last_seen_at` field tracks last communication. Firmware and calibration
+versions remain empty until a valid status payload reports them. This
+repository contains the status subscription and parser but no ESP32 firmware
+source, so it cannot establish whether deployed firmware publishes status
+messages.
 
 ### Calibration workflow
 
@@ -355,8 +362,8 @@ firmware version stops the rollout and records an administrator alert in logs.
 
 The backend applies idempotent `CREATE TABLE IF NOT EXISTS` setup when it
 opens the existing SQLite database. The explicit migration scripts are
-`scripts/migrations/005_reading_history.js`, `006_device_status.js`, and
-`007_calibration_ota.js`; run `npm run migrate` for an explicit migration
+`scripts/migrations/005_reading_history.js`, `006_device_status.js`,
+`007_calibration_ota.js`, and `008_device_communication.js`; run `npm run migrate` for an explicit migration
 pass. Existing CSV data and Docker volume contents are preserved. Historical
 CSV rows remain reportable; only new rows have raw fields in SQLite unless
 historical data is imported separately.

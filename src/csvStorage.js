@@ -462,7 +462,7 @@ function saveReading(reading) {
             record.device_id === reading.device_id && record.timestamp === reading.timestamp
         );
         if (!csvHasReading) fs.appendFileSync(filePath, stringify([row]), "utf8");
-        return { success: true, duplicate: true, file: filePath, date, site_id: siteId };
+        return { success: true, duplicate: true, file: filePath, date, site_id: siteId, received_at: receivedAt };
     }
 
     fs.appendFileSync(
@@ -477,7 +477,8 @@ function saveReading(reading) {
         success: true,
         file: filePath,
         date,
-        site_id: siteId
+        site_id: siteId,
+        received_at: receivedAt
     };
 }
 

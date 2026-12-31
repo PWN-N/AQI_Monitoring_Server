@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 test("frontend source exposes the requested role controls", () => {
     const appSource = fs.readFileSync(path.join(__dirname, "../src/App.jsx"), "utf8");
     const loginSource = fs.readFileSync(path.join(__dirname, "../src/Login.jsx"), "utf8");
+    const deviceOperationsSource = fs.readFileSync(path.join(__dirname, "../src/deviceOperations.jsx"), "utf8");
     const userSource = fs.readFileSync(path.join(__dirname, "../src/userManagement.jsx"), "utf8");
     const siteSource = fs.readFileSync(path.join(__dirname, "../src/siteManagement.jsx"), "utf8");
     const cssSource = fs.readFileSync(path.join(__dirname, "../src/App.css"), "utf8");
@@ -29,6 +30,10 @@ test("frontend source exposes the requested role controls", () => {
     assert.match(appSource, /activePage === "users" && user\.role === "admin"/);
     assert.match(appSource, /canManageSubmissions &&/);
     assert.match(appSource, /canExportCSV &&/);
+    assert.match(deviceOperationsSource, /last_communication_at/);
+    assert.match(deviceOperationsSource, /last_reading_at/);
+    assert.match(deviceOperationsSource, /last_status_at/);
+    assert.doesNotMatch(deviceOperationsSource, /Status received within 30 minutes/);
     assert.match(appSource, /admin-site-switcher/);
     assert.match(appSource, /activeSites\.map/);
     assert.match(siteSource, /Register new site/);

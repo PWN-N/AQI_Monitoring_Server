@@ -10,6 +10,7 @@ const {
 const { saveReading } = require("./csvStorage");
 const { enqueueReading } = require("./submissionQueue");
 const { ingestDeviceStatus } = require("./devices/deviceStatusService");
+const { markSensorReadingReceived } = require("./devices/deviceCommunicationService");
 
 const {
     initializeDeduplication,
@@ -227,6 +228,12 @@ function processIncomingReading(topic, message) {
     } catch (error) {
         console.error("[MQTT] CSV storage failed:", error.message);
         return;
+    }
+
+    try {
+        markSensorReadingReceived(reading.device_id, topicSiteId, storageResult.received_at);
+    } catch (error) {
+        console.error("[MQTT] Device communication timestamp update failed:", error.message);
     }
 
     // 7. Notify connected dashboards.

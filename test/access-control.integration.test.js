@@ -37,7 +37,9 @@ Module._load = function loadWithMqttStub(requestName, parent, isMain) {
     if (requestName === "mqtt") return mqttStub;
     return originalModuleLoad.call(this, requestName, parent, isMain);
 };
-const { startMqttClient, extractSiteIdFromTopic, processIncomingReading } = require("../src/mqttClient");
+const { startMqttClient, extractSiteIdFromTopic, processIncomingReading, processIncomingDeviceStatus } = require("../src/mqttClient");
+const { listDeviceStatuses, OFFLINE_AFTER_MS } = require("../src/devices/deviceStatusService");
+const { ensureCommunicationColumns } = require("../src/devices/deviceCommunicationService");
 const { validateSensorData } = require("../src/validation");
 const app = require("../src/server");
 Module._load = originalModuleLoad;
@@ -112,6 +114,8 @@ function saveStatus(reading, status, attempts = 1) {
 }
 
 function resetFixtureState() {
+    ensureCommunicationColumns();
+    db.prepare("UPDATE devices SET last_reading_at=NULL,last_status_at=NULL,last_communication_at=NULL,last_seen_at=NULL").run();
     db.prepare("UPDATE users SET is_active = 1").run();
     db.prepare("UPDATE sites SET is_active = 1").run();
     db.prepare("UPDATE sites SET is_active = 0 WHERE site_id LIKE 'SITE_FEATURE_%'").run();
@@ -951,4 +955,59 @@ test("MQTT startup subscribes to the configured pattern and validates site/devic
     assert.equal(getDailyReadings("2026-12-26", "SITE_B").length, 1);
     assert.equal(getQueueStats().total, 1);
     mqttConnectStub = null;
+});
+
+test("accepted sensor readings establish device communication without a heartbeat", async () => {
+    resetFixtureState();
+    const unreported = listDeviceStatuses("SITE_A").find(status => status.device_id === "DEVICE_A");
+    assert.equal(unreported.last_reading_at, null);
+    assert.equal(unreported.last_status_at, null);
+    assert.equal(unreported.last_communication_at, null);
+    assert.equal(unreported.firmware_version, null);
+    assert.equal(unreported.calibration_version, null);
+    assert.equal(unreported.online, false);
+
+    const reading = {
+        site_id: "SITE_A", device_id: "DEVICE_A", timestamp: new Date().toISOString(),
+        aqi: 48, pm25: 14, pm10: 22, temperature: 25, humidity: 50
+    };
+    processIncomingReading("airquality/SITE_A/sensors", Buffer.from(JSON.stringify(reading)));
+
+    const response = await responseJson(await request("/api/devices/status?site_id=SITE_A", "admin"));
+    const online = response.statuses.find(status => status.device_id === "DEVICE_A");
+    assert.equal(online.online, true);
+    assert.ok(online.last_reading_at);
+    assert.equal(online.last_status_at, null);
+    assert.ok(online.last_communication_at);
+    assert.equal(online.received_at, online.last_communication_at);
+    assert.equal(online.firmware_version, null);
+    assert.equal(online.calibration_version, null);
+
+    const old = new Date(Date.now() - OFFLINE_AFTER_MS - 1000).toISOString();
+    db.prepare(`UPDATE devices SET last_reading_at=?,last_communication_at=?,last_seen_at=? WHERE device_id=?`)
+        .run(old, old, old, "DEVICE_A");
+    const staleResponse = await responseJson(await request("/api/devices/status?site_id=SITE_A", "admin"));
+    const offline = staleResponse.statuses.find(status => status.device_id === "DEVICE_A");
+    assert.equal(offline.online, false);
+    assert.equal(offline.last_communication_at, old);
+
+    processIncomingDeviceStatus("airquality/SITE_A/devices/DEVICE_A/status", Buffer.from(JSON.stringify({
+        site_id: "SITE_A", device_id: "DEVICE_A", timestamp: new Date().toISOString(),
+        firmware_version: "2.1.0", calibration_version: 7
+    })));
+    const status = listDeviceStatuses("SITE_A").find(item => item.device_id === "DEVICE_A");
+    assert.equal(status.online, true);
+    assert.equal(status.firmware_version, "2.1.0");
+    assert.equal(status.calibration_version, 7);
+    assert.ok(status.last_status_at);
+    assert.ok(status.last_reading_at);
+    assert.ok(Date.parse(status.last_communication_at) >= Date.parse(status.last_reading_at));
+    const lastStatusAt = status.last_status_at;
+    const lastReadingAt = status.last_reading_at;
+    processIncomingReading("airquality/SITE_A/sensors", Buffer.from(JSON.stringify({
+        ...reading, timestamp: new Date(Date.now() + 1000).toISOString(), pm25: 15
+    })));
+    const afterReading = listDeviceStatuses("SITE_A").find(item => item.device_id === "DEVICE_A");
+    assert.equal(afterReading.last_status_at, lastStatusAt);
+    assert.notEqual(afterReading.last_reading_at, lastReadingAt);
 });

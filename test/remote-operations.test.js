@@ -63,11 +63,16 @@ test("calibration variation is sample standard deviation and offsets honor signe
         timestamp: new Date().toISOString(), firmware_version: "1.0.0", calibration_version: 4,
         calibration_result: "applied", ota_result: "success", sensor_health: "ok", sd_card_health: "ok" });
     assert.equal(online.online, true);
+    assert.ok(online.last_status_at);
+    assert.ok(online.last_communication_at);
+    assert.equal(online.last_reading_at, null);
     const stale = ingestDeviceStatus({ site_id: "SITE_A", device_id: "TARGET_A",
         timestamp: "2000-01-01T00:00:00Z", firmware_version: "stale-version", calibration_version: 1 });
     assert.equal(stale.online, true);
     assert.equal(stale.firmware_version, "1.0.0");
     db.prepare("UPDATE device_status SET received_at=? WHERE device_id='TARGET_A'").run("2000-01-01T00:00:00.000Z");
+    db.prepare(`UPDATE devices SET last_status_at=?,last_communication_at=?,last_seen_at=? WHERE device_id='TARGET_A'`)
+        .run("2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z");
     assert.equal(getDeviceStatus("TARGET_A").online, false);
 
     const { publishApprovedCalibration } = require("../src/calibration/calibrationPublisher");
