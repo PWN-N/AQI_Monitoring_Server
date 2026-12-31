@@ -16,7 +16,7 @@ export default function UserManagement({ currentUser }) {
     name: "",
     email: "",
     password: "",
-    role: "admin",
+    role: "viewer",
   });
 
   // Fetch all users
@@ -77,7 +77,7 @@ export default function UserManagement({ currentUser }) {
         name: "",
         email: "",
         password: "",
-        role: "admin",
+        role: "viewer",
       });
 
       setShowForm(false);
@@ -350,6 +350,7 @@ export default function UserManagement({ currentUser }) {
                     setForm({ ...form, role: event.target.value })
                   }
                 >
+                  <option value="viewer">Viewer</option>
                   <option value="admin">Administrator</option>
                 </select>
               </div>
@@ -446,6 +447,7 @@ export default function UserManagement({ currentUser }) {
                           }
                         >
                           <option value="admin">Admin</option>
+                          <option value="viewer">Viewer</option>
                           {user.role !== "admin" && <option value={user.role}>Restricted account</option>}
                         </select>
                       </td>

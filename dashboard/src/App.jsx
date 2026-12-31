@@ -849,6 +849,14 @@ function Dashboard({ user, onLogout }) {
               </div>
 
               <div className="table-toolbar">
+                {user.role === "viewer" && user.site_ids?.length > 1 && (
+                  <div className="date-control">
+                    <label htmlFor="viewer-site">SITE</label>
+                    <select id="viewer-site" value={viewSiteId} onChange={(event) => switchSite(event.target.value)}>
+                      {user.site_ids.map((siteId) => <option key={siteId} value={siteId}>{siteId}</option>)}
+                    </select>
+                  </div>
+                )}
                 <div className="date-control">
                   <label htmlFor="cidco-report-date">REPORT DATE</label>
 
